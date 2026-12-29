@@ -4,6 +4,7 @@ import { parseFeedXml, decodeEntities } from '../server/rssParser.js';
 import { normalizeTr, clusterArticles, computeFlashMeta, deduplicateArticles } from '../server/aggregator.js';
 import { isPrivateIp, sanitizeHttpUrl, validateExternalUrl } from '../server/security.js';
 import { extractArticleFromHtml } from '../server/reader.js';
+import { extractTrendingTopics } from '../shared/newsCore.js';
 
 test('decodeEntities decodes hex, decimal, and named entities including Turkish chars', () => {
   assert.equal(decodeEntities('18:26:06 &#x2B;0300'), '18:26:06 +0300');
@@ -226,4 +227,18 @@ test('extractArticleFromHtml pulls clean structured blocks and skips scripts/ads
   assert.equal(result.extractedOk, true);
   assert.equal(result.blocks.length, 4);
   assert.equal(result.blocks[1].type, 'h2');
+});
+
+test('extractTrendingTopics extracts top repeated meaningful topics', () => {
+  const sample = [
+    { title: 'Merkez Bankası faiz kararını açıkladı' },
+    { title: 'Ekonomistlerden faiz değerlendirmesi geldi' },
+    { title: 'Piyasalar faiz sonrası hareketlendi' },
+    { title: 'Süper Lig derbisinde faiz değil futbol konuşuldu' },
+    { title: 'Hava durumu uyarısı verildi' },
+  ];
+  const trends = extractTrendingTopics(sample, 5);
+  assert.ok(trends.length >= 1);
+  assert.equal(trends[0].term.toLocaleLowerCase('tr-TR'), 'faiz');
+  assert.equal(trends[0].count, 4);
 });

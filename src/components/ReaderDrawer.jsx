@@ -3,16 +3,22 @@ import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
+  Clock,
+  Columns2,
   Copy,
+  Download,
   ExternalLink,
   FileText,
+  Headphones,
   Layers,
   Loader2,
   Share2,
+  WifiOff,
   X,
   Zap,
 } from 'lucide-react';
 import {
+  formatClock,
   formatFullDateTime,
   formatRelativeTime,
   getCategoryLabel,
@@ -22,6 +28,13 @@ import {
 export function ReaderDrawer({
   article,
   isSaved,
+  bookmarkTag = 'okunacak',
+  onSetBookmarkTag,
+  offlineEntry,
+  readerFont = 'serif',
+  onToggleReaderFont,
+  onSaveOffline,
+  onListenArticle,
   hasPrev,
   hasNext,
   onPrev,
@@ -35,19 +48,21 @@ export function ReaderDrawer({
   const [fullData, setFullData] = useState(null);
   const [fullError, setFullError] = useState('');
   const [readProgress, setReadProgress] = useState(0);
+  const [compareMode, setCompareMode] = useState('timeline');
 
   useEffect(() => {
-    setFullData(null);
+    setFullData(offlineEntry || null);
     setFullError('');
     setLoadingFull(false);
     setReadProgress(0);
+    setCompareMode('timeline');
   }, [article?.id]);
 
   if (!article) return null;
 
   const safeLink = isSafeExternalUrl(article.link) ? article.link : '';
 
-  async function loadFullArticle() {
+  async function loadFullArticle(saveAfter = false) {
     if (!safeLink) return;
     setLoadingFull(true);
     setFullError('');
@@ -61,6 +76,9 @@ export function ReaderDrawer({
         );
       } else {
         setFullData(data);
+        if (saveAfter && onSaveOffline) {
+          onSaveOffline(article, data);
+        }
       }
     } catch {
       setFullError('Tam metin alınırken bağlantı hatası oluştu.');
@@ -128,6 +146,25 @@ export function ReaderDrawer({
           </div>
 
           <div className="reader-nav-group">
+            <button
+              type="button"
+              className="icon-btn square"
+              onClick={() => onListenArticle?.(article, fullData)}
+              title="Bu haberi sesli dinle"
+              aria-label="Sesli dinle"
+            >
+              <Headphones size={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn square"
+              onClick={onToggleReaderFont}
+              title={readerFont === 'serif' ? 'Sans yazı tipine geç' : 'Serif yazı tipine geç'}
+              aria-label="Yazı tipi değiştir"
+              style={{ fontSize: 11.5, fontWeight: 700, fontFamily: readerFont === 'serif' ? 'var(--font-sans)' : 'var(--font-serif)' }}
+            >
+              {readerFont === 'serif' ? 'Aa' : 'Aa'}
+            </button>
             <button
               type="button"
               className="icon-btn square"
@@ -233,6 +270,27 @@ export function ReaderDrawer({
             )}
           </div>
 
+          {isSaved && onSetBookmarkTag && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>Klasör:</span>
+              {[
+                ['okunacak', 'Okunacak'],
+                ['onemli', 'Önemli'],
+                ['arsiv', 'Arşiv'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`filter-pill-btn ${bookmarkTag === id ? 'active' : ''}`}
+                  style={{ height: 26, fontSize: 11.5, padding: '0 9px' }}
+                  onClick={() => onSetBookmarkTag(article.id, id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {displayImage && (
             <img
               src={displayImage}
@@ -245,25 +303,37 @@ export function ReaderDrawer({
             />
           )}
 
-          <div className="reader-body" style={{ fontSize }}>
+          <div
+            className="reader-body"
+            style={{
+              fontSize,
+              fontFamily: readerFont === 'sans' ? 'var(--font-sans)' : 'var(--font-serif)',
+            }}
+          >
             {article.summary && <p className="reader-lead">{article.summary}</p>}
 
             <div className="reader-fulltext-bar">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <FileText size={16} color="var(--accent-navy)" />
+                {offlineEntry ? (
+                  <WifiOff size={15} color="var(--up)" />
+                ) : (
+                  <FileText size={16} color="var(--accent-navy)" />
+                )}
                 <span>
                   {fullData
-                    ? `Okuyucu modu yüklendi (${fullData.wordCount} kelime)`
+                    ? offlineEntry
+                      ? `Çevrimdışı kayıtlı (${fullData.wordCount} kelime)`
+                      : `Okuyucu modu yüklendi (${fullData.wordCount} kelime)`
                     : 'Özet görünümü gösteriliyor'}
                 </span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {!fullData && safeLink && (
                   <button
                     type="button"
                     className="btn-secondary"
                     style={{ height: 34, padding: '0 12px', fontSize: 12.5 }}
-                    onClick={loadFullArticle}
+                    onClick={() => loadFullArticle(false)}
                     disabled={loadingFull}
                   >
                     {loadingFull ? (
@@ -274,6 +344,31 @@ export function ReaderDrawer({
                     ) : (
                       'Tam Metni Getir'
                     )}
+                  </button>
+                )}
+                {fullData && !offlineEntry && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ height: 34, padding: '0 11px', fontSize: 12 }}
+                    onClick={() => onSaveOffline?.(article, fullData)}
+                    title="Tam metni cihazda çevrimdışı okuma için sakla"
+                  >
+                    <Download size={13} />
+                    Çevrimdışı Kaydet
+                  </button>
+                )}
+                {!fullData && safeLink && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ height: 34, padding: '0 11px', fontSize: 12 }}
+                    onClick={() => loadFullArticle(true)}
+                    disabled={loadingFull}
+                    title="Tam metni getir ve çevrimdışı kaydet"
+                  >
+                    <Download size={13} />
+                    Kaydet
                   </button>
                 )}
                 {safeLink && (
@@ -316,52 +411,112 @@ export function ReaderDrawer({
             })}
           </div>
 
-          {article.related?.length > 0 && (
-            <div className="related-box">
-              <h3 className="related-title">Bu Haberi İşleyen Diğer Kaynaklar</h3>
-              <div className="related-list">
-                {article.related.map((rel) => (
-                  <a
-                    key={rel.id}
-                    href={isSafeExternalUrl(rel.link) ? rel.link : '#'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="related-item"
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          fontSize: 11.5,
-                          fontWeight: 700,
-                          color: 'var(--ink-secondary)',
-                          marginBottom: 2,
-                        }}
+          {article.related?.length > 0 && (() => {
+            const allCoverage = [
+              {
+                id: article.id,
+                title: article.title,
+                summary: article.summary || '',
+                link: article.link,
+                source: article.source,
+                short: article.short,
+                sourceColor: article.sourceColor,
+                publishedAt: article.publishedAt,
+                isLead: true,
+              },
+              ...article.related,
+            ];
+            const chronological = [...allCoverage].sort((a, b) => a.publishedAt - b.publishedAt);
+            const firstTime = chronological[0].publishedAt;
+
+            return (
+              <div className="related-box">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                  <h3 className="related-title" style={{ margin: 0 }}>
+                    Çift Perspektif · {allCoverage.length} Kaynak
+                  </h3>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={`seg-btn ${compareMode === 'timeline' ? 'active' : ''}`}
+                      onClick={() => setCompareMode('timeline')}
+                    >
+                      <Clock size={12} /> Zaman Çizelgesi
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${compareMode === 'side' ? 'active' : ''}`}
+                      onClick={() => setCompareMode('side')}
+                    >
+                      <Columns2 size={12} /> Yan Yana
+                    </button>
+                  </div>
+                </div>
+
+                {compareMode === 'timeline' ? (
+                  <div className="related-list">
+                    {chronological.map((rel, idx) => {
+                      const diffMin = Math.max(0, Math.round((rel.publishedAt - firstTime) / 60_000));
+                      return (
+                        <a
+                          key={rel.id}
+                          href={isSafeExternalUrl(rel.link) ? rel.link : '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="timeline-row"
+                        >
+                          <span className="timeline-dot-col">
+                            <span className="timeline-dot" style={{ background: rel.sourceColor }} />
+                          </span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, marginBottom: 3 }}>
+                              <strong style={{ color: 'var(--ink-strong)' }}>{rel.source}</strong>
+                              <span className="tabular" style={{ color: 'var(--ink-muted)' }}>{formatClock(rel.publishedAt)}</span>
+                              {idx === 0 ? (
+                                <span className="badge-first">İlk veren</span>
+                              ) : diffMin > 0 ? (
+                                <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>+{diffMin} dk sonra</span>
+                              ) : null}
+                            </div>
+                            <div style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink-strong)', lineHeight: 1.35 }}>
+                              {rel.title}
+                            </div>
+                          </div>
+                          <ExternalLink size={13} style={{ flexShrink: 0, color: 'var(--ink-muted)' }} />
+                        </a>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="compare-grid">
+                    {allCoverage.map((rel) => (
+                      <a
+                        key={rel.id}
+                        href={isSafeExternalUrl(rel.link) ? rel.link : '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="compare-card"
+                        style={{ borderTop: `3px solid ${rel.sourceColor}` }}
                       >
-                        <span className="src-dot" style={{ background: rel.sourceColor }} />
-                        <span>{rel.source}</span>
-                        <span>·</span>
-                        <span className="tabular">{formatRelativeTime(rel.publishedAt)}</span>
-                      </div>
-                      <div
-                        style={{
-                          fontSize: 14,
-                          fontWeight: 500,
-                          color: 'var(--ink-strong)',
-                          lineHeight: 1.35,
-                        }}
-                      >
-                        {rel.title}
-                      </div>
-                    </div>
-                    <ExternalLink size={14} style={{ flexShrink: 0, color: 'var(--ink-muted)' }} />
-                  </a>
-                ))}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 6 }}>
+                          <strong style={{ color: 'var(--ink-strong)' }}>{rel.source}</strong>
+                          <span className="tabular" style={{ color: 'var(--ink-muted)' }}>{formatRelativeTime(rel.publishedAt)}</span>
+                        </div>
+                        <div style={{ fontFamily: 'var(--font-serif)', fontSize: 15, fontWeight: 600, color: 'var(--ink-strong)', lineHeight: 1.3, marginBottom: 6 }}>
+                          {rel.title}
+                        </div>
+                        {rel.summary && (
+                          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
+                            {rel.summary}
+                          </p>
+                        )}
+                      </a>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
     </div>

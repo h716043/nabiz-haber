@@ -10,6 +10,13 @@ import { SourcesModal } from './components/SourcesModal.jsx';
 import { KeywordsModal } from './components/KeywordsModal.jsx';
 import { EmptyState, NewsSkeleton } from './components/EmptyAndError.jsx';
 import { MobileBottomNav } from './components/MobileBottomNav.jsx';
+import { RadioPlayer } from './components/RadioPlayer.jsx';
+import { EarthquakeModal, EarthquakeStrip } from './components/EarthquakeStrip.jsx';
+import { MarketsModal } from './components/MarketsModal.jsx';
+import { DailyBriefModal } from './components/DailyBriefModal.jsx';
+import { LiveTvModal } from './components/LiveTvModal.jsx';
+import { TR_CITIES } from './components/WeatherBadge.jsx';
+import { useSpeechRadio } from './hooks/useSpeechRadio.js';
 import { useLocalStorage } from './hooks/useLocalStorage.js';
 import { extractTrendingTopics, processRawItems } from '../shared/newsCore.js';
 import {
@@ -33,6 +40,11 @@ export default function App() {
   const [notificationsEnabled, setNotificationsEnabled] = useLocalStorage('nabiz_notif', false);
   const [weatherCity, setWeatherCity] = useLocalStorage('nabiz_weather_city', 'istanbul');
   const [soundEnabled, setSoundEnabled] = useLocalStorage('nabiz_sound', false);
+  const [readerFont, setReaderFont] = useLocalStorage('nabiz_reader_font', 'serif');
+  const [offlineArticles, setOfflineArticles] = useLocalStorage('nabiz_offline_articles', {});
+  const [bookmarkTags, setBookmarkTags] = useLocalStorage('nabiz_bookmark_tags', {});
+  const [categoryStats, setCategoryStats] = useLocalStorage('nabiz_cat_stats', {});
+  const [savedFolder, setSavedFolder] = useState('tumu');
 
   // Navigation & filters
   const [activeCategory, setActiveCategory] = useState('tumu');
@@ -57,6 +69,7 @@ export default function App() {
   const [activeFeeds, setActiveFeeds] = useState(0);
   const [totalFeeds, setTotalFeeds] = useState(0);
   const [markets, setMarkets] = useState(null);
+  const [earthquakes, setEarthquakes] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -66,7 +79,13 @@ export default function App() {
   const [readerArticle, setReaderArticle] = useState(null);
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [keywordsModalOpen, setKeywordsModalOpen] = useState(false);
+  const [marketsModalId, setMarketsModalId] = useState(null);
+  const [quakeModalOpen, setQuakeModalOpen] = useState(false);
+  const [briefModalOpen, setBriefModalOpen] = useState(false);
+  const [liveTvModalOpen, setLiveTvModalOpen] = useState(false);
   const [toast, setToast] = useState('');
+
+  const radio = useSpeechRadio();
 
   const searchInputRef = useRef(null);
   const notifiedIdsRef = useRef(new Set());
@@ -100,12 +119,15 @@ export default function App() {
     }
   }, [soundEnabled]);
 
-  // Theme sync
+  // Theme sync (light / dark / oled)
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#0d1015' : '#f6f4ee');
+      metaTheme.setAttribute(
+        'content',
+        theme === 'oled' ? '#000000' : theme === 'dark' ? '#0d1015' : '#C81E1E'
+      );
     }
   }, [theme]);
 
@@ -171,6 +193,15 @@ export default function App() {
     }
   }, []);
 
+  const fetchEarthquakes = useCallback(async () => {
+    try {
+      const res = await fetch('/api/earthquakes');
+      if (res.ok) setEarthquakes(await res.json());
+    } catch {
+      // silent
+    }
+  }, []);
+
   const fetchCustom = useCallback(async (feedsToLoad) => {
     if (!feedsToLoad || feedsToLoad.length === 0) {
       setCustomItems([]);
@@ -191,10 +222,59 @@ export default function App() {
     }
   }, []);
 
+  const applyBatchResults = useCallback((batches, fallbackFetchedAt = null) => {
+    const rawItems = [];
+    const healthList = [];
+    let fetchedAt = fallbackFetchedAt;
+    for (const b of batches) {
+      rawItems.push(...(b.items || []));
+      healthList.push(...(b.health || []));
+      fetchedAt = b.fetchedAt || fetchedAt;
+    }
+    if (rawItems.length === 0) return [];
+    const processed = processRawItems(rawItems);
+    const ok = healthList.filter((h) => h.status === 'ok').length;
+    const slow = healthList.filter((h) => h.status === 'slow').length;
+    const error = healthList.filter((h) => h.status === 'error').length;
+    setOverviewItems(processed.clustered);
+    setFeedItems(processed.clustered);
+    setWireItems(processed.flat.slice(0, 25));
+    setClusters(processed.clustered.filter((a) => (a.clusterSize || 1) >= 2).slice(0, 8));
+    setCounts(processed.counts);
+    setLastUpdated(fetchedAt || new Date().toISOString());
+    setActiveFeeds(ok + slow);
+    setTotalFeeds(healthList.length);
+    setEdgeHealth({
+      summary: { total: healthList.length, ok, slow, error },
+      lastUpdated: fetchedAt || new Date().toISOString(),
+      feeds: healthList,
+    });
+    setErrorMsg('');
+    return processed.clustered;
+  }, []);
+
   const fetchOverview = useCallback(async ({ silent = false, force = false } = {}) => {
     if (!silent) setLoading(true);
     try {
       if (runtimeRef.current === 'cloudflare') {
+        // Fast single KV snapshot path on cold load when not forcing refresh
+        if (!force) {
+          try {
+            const snapRes = await fetch('/api/snapshot');
+            if (snapRes.ok) {
+              const snap = await snapRes.json();
+              if (snap.warm && snap.batches?.length === 3) {
+                if (snap.markets?.items?.length) setMarkets(snap.markets);
+                if (snap.earthquakes?.items?.length) setEarthquakes(snap.earthquakes);
+                const result = applyBatchResults(snap.batches);
+                if (result.length > 0) return result;
+              }
+            }
+          } catch {
+            // fall through to live parallel batch fetch
+          }
+        }
+
         const batchNames = batchesRef.current;
         const responses = await Promise.allSettled(
           batchNames.map((name) =>
@@ -204,36 +284,12 @@ export default function App() {
             })
           )
         );
-        const rawItems = [];
-        const healthList = [];
-        let fetchedAt = null;
-        for (const r of responses) {
-          if (r.status === 'fulfilled') {
-            rawItems.push(...(r.value.items || []));
-            healthList.push(...(r.value.health || []));
-            fetchedAt = r.value.fetchedAt || fetchedAt;
-          }
-        }
-        if (rawItems.length === 0) throw new Error('Canlı haber batch verisi alınamadı');
-        const processed = processRawItems(rawItems);
-        const ok = healthList.filter((h) => h.status === 'ok').length;
-        const slow = healthList.filter((h) => h.status === 'slow').length;
-        const error = healthList.filter((h) => h.status === 'error').length;
-        setOverviewItems(processed.clustered);
-        setFeedItems(processed.clustered);
-        setWireItems(processed.flat.slice(0, 25));
-        setClusters(processed.clustered.filter((a) => (a.clusterSize || 1) >= 2).slice(0, 8));
-        setCounts(processed.counts);
-        setLastUpdated(fetchedAt || new Date().toISOString());
-        setActiveFeeds(ok + slow);
-        setTotalFeeds(healthList.length);
-        setEdgeHealth({
-          summary: { total: healthList.length, ok, slow, error },
-          lastUpdated: fetchedAt || new Date().toISOString(),
-          feeds: healthList,
-        });
-        setErrorMsg('');
-        return processed.clustered;
+        const batches = responses
+          .filter((r) => r.status === 'fulfilled')
+          .map((r) => r.value);
+        const result = applyBatchResults(batches);
+        if (result.length === 0) throw new Error('Canlı haber batch verisi alınamadı');
+        return result;
       }
 
       const res = await fetch('/api/news?category=tumu&limit=200');
@@ -293,9 +349,10 @@ export default function App() {
       if (!active) return;
       fetchOverview();
       fetchMarkets();
+      fetchEarthquakes();
     })();
     return () => { active = false; };
-  }, [fetchMeta, fetchOverview, fetchMarkets]);
+  }, [fetchMeta, fetchOverview, fetchMarkets, fetchEarthquakes]);
 
   // Fetch custom RSS feeds whenever list changes
   useEffect(() => {
@@ -371,6 +428,7 @@ export default function App() {
         const fresh = await fetchOverview({ silent: true, force: runtimeRef.current === 'cloudflare' });
         await fetchCategoryFeed();
         await fetchMarkets(true);
+        await fetchEarthquakes();
         if (customFeeds.length > 0) await fetchCustom(customFeeds);
         setPendingNewCount(0);
         checkWatchNotifications(fresh);
@@ -381,7 +439,7 @@ export default function App() {
         setIsRefreshing(false);
       }
     },
-    [fetchOverview, fetchCategoryFeed, fetchMarkets, fetchCustom, customFeeds, checkWatchNotifications, showToast]
+    [fetchOverview, fetchCategoryFeed, fetchMarkets, fetchEarthquakes, fetchCustom, customFeeds, checkWatchNotifications, showToast]
   );
 
   // Configurable client auto-refresh polling
@@ -435,13 +493,49 @@ export default function App() {
     return map;
   }, [mergedOverview]);
 
+  const activeCityObj = useMemo(
+    () => TR_CITIES.find((c) => c.id === weatherCity) || TR_CITIES[0],
+    [weatherCity]
+  );
+
+  const cityMatches = useMemo(() => {
+    const cityNorm = normalizeTr(activeCityObj.name);
+    if (!cityNorm) return [];
+    return mergedOverview.filter((a) =>
+      normalizeTr(`${a.title} ${a.summary}`).includes(cityNorm)
+    );
+  }, [mergedOverview, activeCityObj.name]);
+
+  const personalMatches = useMemo(() => {
+    const scored = mergedOverview.map((a) => {
+      let score = 0;
+      const catWeight = Number(categoryStats[a.category] || 0);
+      score += Math.min(catWeight * 2, 12);
+      if (a.isFlash) score += 4;
+      if ((a.clusterSize || 1) >= 2) score += Math.min(a.clusterSize * 2, 8);
+      if (keywords.length && findMatchingKeywords(a, keywords).length > 0) score += 10;
+      const ageHr = (Date.now() - a.publishedAt) / 3600_000;
+      score += Math.max(0, 6 - ageHr * 0.5);
+      return { article: a, score };
+    });
+    scored.sort((a, b) => b.score - a.score || b.article.publishedAt - a.article.publishedAt);
+    return scored.map((s) => s.article);
+  }, [mergedOverview, categoryStats, keywords]);
+
   // Final filtered article list for active view
   const filteredArticles = useMemo(() => {
     let base;
     if (activeCategory === 'kaydedilenler') {
-      base = bookmarks;
+      base =
+        savedFolder === 'tumu'
+          ? bookmarks
+          : bookmarks.filter((b) => (bookmarkTags[b.id] || 'okunacak') === savedFolder);
     } else if (activeCategory === 'takiptekiler') {
       base = watchMatches;
+    } else if (activeCategory === 'sehrim') {
+      base = cityMatches;
+    } else if (activeCategory === 'banaozel') {
+      base = personalMatches;
     } else if (
       runtimeRef.current === 'cloudflare' ||
       (activeCategory === 'tumu' && !debouncedQuery.trim() && timeWindow === 'all' && sortMode === 'newest')
@@ -515,7 +609,11 @@ export default function App() {
   }, [
     activeCategory,
     bookmarks,
+    savedFolder,
+    bookmarkTags,
     watchMatches,
+    cityMatches,
+    personalMatches,
     mergedOverview,
     feedItems,
     customItems,
@@ -559,8 +657,65 @@ export default function App() {
     (article) => {
       setReaderArticle(article);
       markRead(article.id);
+      if (article.category && article.category !== 'sondakika') {
+        setCategoryStats((prev) => ({
+          ...prev,
+          [article.category]: Math.min(50, (prev[article.category] || 0) + 1),
+        }));
+      }
     },
-    [markRead]
+    [markRead, setCategoryStats]
+  );
+
+  const handleSaveOffline = useCallback(
+    (article, fullData) => {
+      if (!article || !fullData?.blocks?.length) return;
+      setOfflineArticles((prev) => {
+        const next = {
+          ...prev,
+          [article.id]: { ...fullData, savedAt: Date.now() },
+        };
+        const keys = Object.keys(next);
+        if (keys.length > 25) {
+          keys.sort((a, b) => (next[a].savedAt || 0) - (next[b].savedAt || 0));
+          delete next[keys[0]];
+        }
+        return next;
+      });
+      setBookmarks((prev) => (prev.some((b) => b.id === article.id) ? prev : [article, ...prev]));
+      showToast('Tam metin çevrimdışı okuma için kaydedildi.');
+    },
+    [setOfflineArticles, setBookmarks, showToast]
+  );
+
+  const handleStartRadio = useCallback(
+    (items, label = 'Son Dakika Radyo') => {
+      const list = (items && items.length ? items : breakingTickerItems).slice(0, 12);
+      const ok = radio.playQueue(
+        list.map((a) => ({
+          id: a.id,
+          title: a.title,
+          speechText: `${a.source}. ${a.title}. ${a.summary || ''}`,
+        })),
+        label
+      );
+      if (!ok) showToast('Bu tarayıcı sesli okumayı desteklemiyor.');
+    },
+    [breakingTickerItems, radio, showToast]
+  );
+
+  const handleListenArticle = useCallback(
+    (article, fullData) => {
+      const bodyText = fullData?.blocks?.length
+        ? fullData.blocks.slice(0, 18).map((b) => b.text).join('. ')
+        : article.summary || '';
+      const ok = radio.playQueue(
+        [{ id: article.id, title: article.title, speechText: `${article.title}. ${bodyText}` }],
+        'Haber Okuma'
+      );
+      if (!ok) showToast('Bu tarayıcı sesli okumayı desteklemiyor.');
+    },
+    [radio, showToast]
   );
 
   const toggleSave = useCallback(
@@ -705,7 +860,9 @@ export default function App() {
         refreshInterval={refreshInterval}
         onRefreshIntervalChange={setRefreshInterval}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={() =>
+          setTheme((t) => (t === 'light' ? 'dark' : t === 'dark' ? 'oled' : 'light'))
+        }
         bookmarkCount={bookmarks.length}
         onOpenBookmarks={() => setActiveCategory('kaydedilenler')}
         watchCount={keywords.length}
@@ -734,9 +891,14 @@ export default function App() {
             return next;
           });
         }}
+        onOpenMarket={(id) => setMarketsModalId(id)}
+        onOpenBrief={() => setBriefModalOpen(true)}
+        onStartRadio={() => handleStartRadio(breakingTickerItems, 'Son Dakika Radyo')}
+        onOpenLiveTv={() => setLiveTvModalOpen(true)}
       />
 
       <BreakingTicker items={breakingTickerItems} onSelectArticle={openArticle} />
+      <EarthquakeStrip data={earthquakes} onOpenModal={() => setQuakeModalOpen(true)} />
 
       <NavAndFilters
         activeCategory={activeCategory}
@@ -766,6 +928,12 @@ export default function App() {
           setActiveCategory('tumu');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        cityName={activeCityObj.name}
+        cityCount={cityMatches.length}
+        onOpenBrief={() => setBriefModalOpen(true)}
+        onStartRadio={() => handleStartRadio(breakingTickerItems, 'Son Dakika Radyo')}
+        onOpenLiveTv={() => setLiveTvModalOpen(true)}
+        onOpenQuakes={() => setQuakeModalOpen(true)}
       />
 
       {pendingNewCount > 0 && (
@@ -782,6 +950,8 @@ export default function App() {
           {/* Active filter / special tab context strip */}
           {(activeCategory === 'kaydedilenler' ||
             activeCategory === 'takiptekiler' ||
+            activeCategory === 'banaozel' ||
+            activeCategory === 'sehrim' ||
             debouncedQuery.trim() ||
             selectedSources.length > 0 ||
             disabledSources.length > 0) && (
@@ -806,8 +976,36 @@ export default function App() {
                     ? 'Kaydedilen Haberler'
                     : activeCategory === 'takiptekiler'
                     ? 'Anahtar Kelime Takiptekiler'
+                    : activeCategory === 'banaozel'
+                    ? 'Bana Özel Akış'
+                    : activeCategory === 'sehrim'
+                    ? `${activeCityObj.name} Haberleri`
                     : getCategoryLabel(activeCategory)}
                 </strong>
+                {activeCategory === 'banaozel' && (
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    Okuma tercihlerine göre tamamen tarayıcında sıralanır
+                  </span>
+                )}
+                {activeCategory === 'kaydedilenler' && (
+                  <div className="segmented">
+                    {[
+                      ['tumu', 'Tümü'],
+                      ['okunacak', 'Okunacak'],
+                      ['onemli', 'Önemli'],
+                      ['arsiv', 'Arşiv'],
+                    ].map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`seg-btn ${savedFolder === id ? 'active' : ''}`}
+                        onClick={() => setSavedFolder(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {debouncedQuery.trim() && (
                   <span className="src-pill">Arama: “{debouncedQuery.trim()}”</span>
                 )}
@@ -1006,6 +1204,16 @@ export default function App() {
       <ReaderDrawer
         article={readerArticle}
         isSaved={readerArticle ? savedIds.has(readerArticle.id) : false}
+        bookmarkTag={readerArticle ? bookmarkTags[readerArticle.id] || 'okunacak' : 'okunacak'}
+        onSetBookmarkTag={(id, tag) => {
+          setBookmarkTags((prev) => ({ ...prev, [id]: tag }));
+          showToast('Kayıt klasörü güncellendi.');
+        }}
+        offlineEntry={readerArticle ? offlineArticles[readerArticle.id] || null : null}
+        readerFont={readerFont}
+        onToggleReaderFont={() => setReaderFont((f) => (f === 'serif' ? 'sans' : 'serif'))}
+        onSaveOffline={handleSaveOffline}
+        onListenArticle={handleListenArticle}
         hasPrev={readerIndex > 0}
         hasNext={readerIndex >= 0 && readerIndex < filteredArticles.length - 1}
         onPrev={() => readerIndex > 0 && openArticle(filteredArticles[readerIndex - 1])}
@@ -1082,6 +1290,37 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       />
+
+      <MarketsModal
+        open={Boolean(marketsModalId)}
+        onClose={() => setMarketsModalId(null)}
+        markets={markets}
+        selectedId={marketsModalId || 'USD'}
+      />
+
+      <EarthquakeModal
+        open={quakeModalOpen}
+        onClose={() => setQuakeModalOpen(false)}
+        data={earthquakes}
+      />
+
+      <DailyBriefModal
+        open={briefModalOpen}
+        onClose={() => setBriefModalOpen(false)}
+        articles={mergedOverview}
+        activeFeeds={activeFeeds}
+        totalFeeds={totalFeeds}
+        onOpenArticle={openArticle}
+        onListenBrief={(items) => handleStartRadio(items, 'Günün Özeti')}
+        onToast={showToast}
+      />
+
+      <LiveTvModal
+        open={liveTvModalOpen}
+        onClose={() => setLiveTvModalOpen(false)}
+      />
+
+      <RadioPlayer radio={radio} />
 
       {toast && <div className="toast">{toast}</div>}
     </div>

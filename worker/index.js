@@ -8,6 +8,8 @@ import {
 } from '../shared/newsCore.js';
 import { safeEdgeFetch, sanitizeHttpUrl } from '../shared/safeUrl.js';
 import { fetchCityWeather } from '../shared/weather.js';
+import { fetchTurkeyEarthquakes } from '../shared/earthquakes.js';
+import { fetchMarketHistory } from '../shared/marketHistory.js';
 
 const CACHE_TTL_SEC = 60;
 const MARKETS_TTL_SEC = 60;
@@ -61,63 +63,94 @@ function writeCache(ctx, key, data, ttlSec) {
 
 async function fetchOneFeed(feed) {
   const t0 = Date.now();
+  const urls = [feed.url, ...(feed.fallbackUrl ? [feed.fallbackUrl] : [])];
+  let lastError = 'Bağlantı hatası';
+
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      const res = await safeEdgeFetch(urls[i], {
+        timeoutMs: 8500,
+        maxBytes: MAX_FEED_BYTES,
+        headers: {
+          Accept: 'application/rss+xml, application/xml, text/xml, */*;q=0.8',
+        },
+      });
+      const latencyMs = Date.now() - t0;
+      if (!res.ok) {
+        lastError = `HTTP ${res.status}`;
+        continue;
+      }
+      const { items } = parseFeedXml(res.text, feed);
+      if (items.length === 0) {
+        lastError = 'RSS içeriği boş veya tanınamadı';
+        continue;
+      }
+      return {
+        ok: true,
+        items,
+        health: {
+          id: feed.id,
+          source: feed.source,
+          short: feed.short,
+          category: feed.category,
+          healthLabel: feed.healthLabel || (i > 0 ? 'Yedek Akış' : ''),
+          group: feed.group,
+          color: feed.color,
+          url: urls[i],
+          status: latencyMs > 3000 ? 'slow' : 'ok',
+          latencyMs,
+          itemCount: items.length,
+          lastChecked: new Date().toISOString(),
+          lastSuccess: new Date().toISOString(),
+          error: null,
+        },
+      };
+    } catch (err) {
+      lastError = err.message || 'Bağlantı hatası';
+    }
+  }
+
+  return {
+    ok: false,
+    items: [],
+    health: {
+      id: feed.id,
+      source: feed.source,
+      short: feed.short,
+      category: feed.category,
+      healthLabel: feed.healthLabel || '',
+      group: feed.group,
+      color: feed.color,
+      url: feed.url,
+      status: 'error',
+      latencyMs: Date.now() - t0,
+      itemCount: 0,
+      lastChecked: new Date().toISOString(),
+      lastSuccess: null,
+      error: lastError,
+    },
+  };
+}
+
+async function readKvJson(env, key) {
+  if (!env?.NABIZ_CACHE) return null;
   try {
-    const res = await safeEdgeFetch(feed.url, {
-      timeoutMs: 8500,
-      maxBytes: MAX_FEED_BYTES,
-      headers: {
-        Accept: 'application/rss+xml, application/xml, text/xml, */*;q=0.8',
-      },
-    });
-    const latencyMs = Date.now() - t0;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { items } = parseFeedXml(res.text, feed);
-    if (items.length === 0) throw new Error('RSS içeriği boş veya tanınamadı');
-    return {
-      ok: true,
-      items,
-      health: {
-        id: feed.id,
-        source: feed.source,
-        short: feed.short,
-        category: feed.category,
-        healthLabel: feed.healthLabel || '',
-        group: feed.group,
-        color: feed.color,
-        url: feed.url,
-        status: latencyMs > 3000 ? 'slow' : 'ok',
-        latencyMs,
-        itemCount: items.length,
-        lastChecked: new Date().toISOString(),
-        lastSuccess: new Date().toISOString(),
-        error: null,
-      },
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      items: [],
-      health: {
-        id: feed.id,
-        source: feed.source,
-        short: feed.short,
-        category: feed.category,
-        healthLabel: feed.healthLabel || '',
-        group: feed.group,
-        color: feed.color,
-        url: feed.url,
-        status: 'error',
-        latencyMs: Date.now() - t0,
-        itemCount: 0,
-        lastChecked: new Date().toISOString(),
-        lastSuccess: null,
-        error: err.message || 'Bağlantı hatası',
-      },
-    };
+    return await env.NABIZ_CACHE.get(key, { type: 'json' });
+  } catch {
+    return null;
   }
 }
 
-async function loadBatch(batchName, ctx, { force = false } = {}) {
+async function writeKvJson(env, key, data, ttlSec = 3600) {
+  if (!env?.NABIZ_CACHE) return;
+  try {
+    await env.NABIZ_CACHE.put(key, JSON.stringify(data), { expirationTtl: ttlSec });
+  } catch (err) {
+    logEvent('error', 'kv_write_failed', { key, message: err?.message });
+  }
+}
+
+async function loadBatch(batchName, ctx, env, { force = false } = {}) {
   const categories = BATCH_GROUPS[batchName];
   if (!categories) throw new Error(`Geçersiz batch adı: ${batchName}`);
 
@@ -125,6 +158,11 @@ async function loadBatch(batchName, ctx, { force = false } = {}) {
   if (!force) {
     const cached = await readCache(key);
     if (cached) return { ...cached, cached: true };
+    const kvCached = await readKvJson(env, key);
+    if (kvCached) {
+      writeCache(ctx, key, kvCached, CACHE_TTL_SEC);
+      return { ...kvCached, cached: true, source: 'kv' };
+    }
   }
 
   const feeds = BUILTIN_FEEDS.filter((f) => categories.includes(f.category));
@@ -479,14 +517,34 @@ export default {
           return jsonResponse({ error: 'Geçersiz batch parametresi.' }, { status: 400 });
         }
         const force = url.searchParams.get('force') === 'true';
-        const data = await loadBatch(name, ctx, { force });
+        const data = await loadBatch(name, ctx, env, { force });
         return jsonResponse(data, { cacheSeconds: force ? 0 : CACHE_TTL_SEC });
+      }
+
+      if (pathname === '/api/snapshot' && request.method === 'GET') {
+        // Single fast KV read returning all pre-warmed cron batches + extras
+        const [b0, b1, b2, extras] = await Promise.all([
+          readKvJson(env, 'batch-v1-flash'),
+          readKvJson(env, 'batch-v1-world-biz'),
+          readKvJson(env, 'batch-v1-tech-life'),
+          readKvJson(env, 'extras-v1'),
+        ]);
+        const batches = [b0, b1, b2].filter(Boolean);
+        return jsonResponse(
+          {
+            warm: batches.length === 3,
+            batches,
+            markets: extras?.markets || null,
+            earthquakes: extras?.earthquakes || null,
+          },
+          { cacheSeconds: 45 }
+        );
       }
 
       if (pathname === '/api/news' && request.method === 'GET') {
         // Standalone API endpoint: fetches flash batch fresh + merges any warm cached batches
         // (stays well below the 50-subrequest limit on Cloudflare Workers Free Plan)
-        const flashData = await loadBatch('flash', ctx);
+        const flashData = await loadBatch('flash', ctx, env);
         const [wbCached, tlCached] = await Promise.all([
           readCache('batch-v1-world-biz'),
           readCache('batch-v1-tech-life'),
@@ -523,7 +581,7 @@ export default {
         );
         let feeds = cachedBatches.flatMap((b) => b?.health || []);
         if (feeds.length === 0) {
-          const flashData = await loadBatch('flash', ctx);
+          const flashData = await loadBatch('flash', ctx, env);
           feeds = flashData.health;
         }
         const ok = feeds.filter((h) => h.status === 'ok').length;
@@ -553,6 +611,30 @@ export default {
           return jsonResponse(data, { cacheSeconds: 600 });
         } catch (err) {
           return jsonResponse({ error: err.message || 'Hava durumu alınamadı.' }, { status: 502 });
+        }
+      }
+
+      if (pathname === '/api/earthquakes' && request.method === 'GET') {
+        const key = 'earthquakes-v1';
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 120 });
+        const data = await fetchTurkeyEarthquakes();
+        if (data.items.length > 0) writeCache(ctx, key, data, 120);
+        return jsonResponse(data, { cacheSeconds: 120 });
+      }
+
+      if (pathname === '/api/market-history' && request.method === 'GET') {
+        const id = (url.searchParams.get('id') || 'USD').toUpperCase();
+        const days = Math.max(7, Math.min(90, Number(url.searchParams.get('days')) || 30));
+        const key = `mhist-v1-${id}-${days}`;
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 3600 });
+        try {
+          const data = await fetchMarketHistory(id, days);
+          if (data.points.length > 0) writeCache(ctx, key, data, 21600);
+          return jsonResponse(data, { cacheSeconds: 3600 });
+        } catch (err) {
+          return jsonResponse({ error: err.message, points: [] }, { status: 502 });
         }
       }
 
@@ -628,5 +710,40 @@ export default {
       logEvent('error', 'worker_api_error', { path: pathname, message: err?.message });
       return jsonResponse({ error: 'İstek işlenirken hata oluştu.', detail: err?.message }, { status: 500 });
     }
+  },
+
+  // Rotating 5-minute cron trigger: keeps all 54 feeds + markets + earthquakes warm in KV
+  // Stays safely under Cloudflare Free Plan limits (<= 22 subrequests/run, ~384 KV writes/day)
+  async scheduled(event, env, ctx) {
+    const slot = Math.floor((event.scheduledTime || Date.now()) / 300_000) % 3;
+    const batchName = BATCH_NAMES[slot];
+    const work = (async () => {
+      try {
+        const data = await loadBatch(batchName, ctx, env, { force: true });
+        if (data.items.length > 0) {
+          await writeKvJson(env, `batch-v1-${batchName}`, data, 3600);
+        }
+        if (slot === 0) {
+          const [markets, earthquakes] = await Promise.all([
+            loadMarkets(ctx, { force: true }).catch(() => null),
+            fetchTurkeyEarthquakes().catch(() => null),
+          ]);
+          await writeKvJson(
+            env,
+            'extras-v1',
+            { markets, earthquakes, updatedAt: new Date().toISOString() },
+            3600
+          );
+        }
+        logEvent('info', 'cron_refresh_ok', {
+          batch: batchName,
+          items: data.items.length,
+          healthy: data.health.filter((h) => h.status !== 'error').length,
+        });
+      } catch (err) {
+        logEvent('error', 'cron_refresh_err', { batch: batchName, message: err?.message });
+      }
+    })();
+    ctx.waitUntil(work);
   },
 };

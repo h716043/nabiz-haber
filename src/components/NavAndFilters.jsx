@@ -8,22 +8,26 @@ import {
   Filter,
   LayoutGrid,
   List,
+  MapPin,
   Newspaper,
+  Sparkles,
   Zap,
 } from 'lucide-react';
 
 const BASE_CATEGORIES = [
   { id: 'tumu', label: 'Tümü' },
-  { id: 'sondakika', label: 'Flaş / Son Dakika', flash: true },
+  { id: 'sondakika', label: 'Son Dakika', flash: true },
+  { id: 'banaozel', label: 'Bana Özel', personal: true },
+  { id: 'sehrim', label: 'Şehrim', city: true },
   { id: 'gundem', label: 'Gündem' },
   { id: 'ekonomi', label: 'Ekonomi' },
   { id: 'dunya', label: 'Dünya' },
   { id: 'teknoloji', label: 'Teknoloji' },
   { id: 'spor', label: 'Spor' },
   { id: 'saglik', label: 'Sağlık' },
-  { id: 'kultur', label: 'Kültür & Sanat' },
-  { id: 'takiptekiler', label: 'Takiptekiler', watch: true },
-  { id: 'kaydedilenler', label: 'Kaydedilenler', saved: true },
+  { id: 'kultur', label: 'Kültür' },
+  { id: 'takiptekiler', label: 'Takipte', watch: true },
+  { id: 'kaydedilenler', label: 'Kayıtlı', saved: true },
 ];
 
 export function NavAndFilters({
@@ -47,6 +51,12 @@ export function NavAndFilters({
   totalFiltered,
   trendingTopics = [],
   onSelectTopic,
+  cityName = 'İstanbul',
+  cityCount = 0,
+  onOpenBrief,
+  onStartRadio,
+  onOpenLiveTv,
+  onOpenQuakes,
 }) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const popRef = useRef(null);
@@ -73,7 +83,10 @@ export function NavAndFilters({
               ? watchMatchCount
               : cat.saved
               ? bookmarkCount
+              : cat.city
+              ? cityCount
               : counts[cat.id];
+            const label = cat.city ? cityName : cat.label;
             return (
               <button
                 key={cat.id}
@@ -82,9 +95,11 @@ export function NavAndFilters({
                 onClick={() => onCategoryChange(cat.id)}
               >
                 {cat.flash && <Zap size={13} fill={isActive ? 'currentColor' : 'none'} />}
+                {cat.personal && <Sparkles size={13} />}
+                {cat.city && <MapPin size={13} />}
                 {cat.watch && <Bell size={13} />}
                 {cat.saved && <Bookmark size={13} />}
-                <span>{cat.label}</span>
+                <span>{label}</span>
                 {typeof count === 'number' && count > 0 && (
                   <span className="cat-count tabular">{count}</span>
                 )}
@@ -236,9 +251,29 @@ export function NavAndFilters({
           </div>
         </div>
 
-        {trendingTopics.length > 0 && (
-          <div className="trending-strip" aria-label="Gündemdeki konular">
-            <span className="trending-label">Gündem:</span>
+        {(trendingTopics.length > 0 || onOpenBrief) && (
+          <div className="trending-strip" aria-label="Hızlı araçlar ve gündemdeki konular">
+            {onOpenBrief && (
+              <button type="button" className="trend-pill show-xs-only" onClick={onOpenBrief} style={{ borderColor: 'var(--accent-crimson-border)', color: 'var(--accent-crimson)', fontWeight: 600 }}>
+                Özet
+              </button>
+            )}
+            {onStartRadio && (
+              <button type="button" className="trend-pill show-xs-only" onClick={onStartRadio}>
+                Radyo
+              </button>
+            )}
+            {onOpenLiveTv && (
+              <button type="button" className="trend-pill show-xs-only" onClick={onOpenLiveTv}>
+                Canlı TV
+              </button>
+            )}
+            {onOpenQuakes && (
+              <button type="button" className="trend-pill show-xs-only" onClick={onOpenQuakes}>
+                Depremler
+              </button>
+            )}
+            {trendingTopics.length > 0 && <span className="trending-label">Gündem:</span>}
             {trendingTopics.map((t) => (
               <button
                 key={t.term}

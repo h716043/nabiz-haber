@@ -9,6 +9,8 @@ import { fetchReadableArticle } from './reader.js';
 import { parseFeedXml } from './rssParser.js';
 import { safeFetch } from './security.js';
 import { fetchCityWeather } from '../shared/weather.js';
+import { fetchTurkeyEarthquakes } from '../shared/earthquakes.js';
+import { fetchMarketHistory } from '../shared/marketHistory.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -150,6 +152,38 @@ app.get('/api/weather', async (req, res) => {
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: err.message || 'Hava durumu alınamadı.' });
+  }
+});
+
+let quakeCache = null;
+let quakeTs = 0;
+app.get('/api/earthquakes', async (req, res) => {
+  if (quakeCache && Date.now() - quakeTs < 120_000) {
+    return res.json(quakeCache);
+  }
+  const data = await fetchTurkeyEarthquakes();
+  if (data.items.length > 0) {
+    quakeCache = data;
+    quakeTs = Date.now();
+  }
+  res.json(data);
+});
+
+const historyCache = new Map();
+app.get('/api/market-history', async (req, res) => {
+  const id = String(req.query.id || 'USD').toUpperCase();
+  const days = Number(req.query.days) || 30;
+  const key = `${id}-${days}`;
+  const cached = historyCache.get(key);
+  if (cached && Date.now() - cached.ts < 6 * 3600_000) {
+    return res.json(cached.data);
+  }
+  try {
+    const data = await fetchMarketHistory(id, days);
+    historyCache.set(key, { ts: Date.now(), data });
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err.message, points: [] });
   }
 });
 

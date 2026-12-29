@@ -231,6 +231,7 @@ export function clusterArticles(articles) {
       related.push({
         id: m.id,
         title: m.title,
+        summary: (m.summary || '').slice(0, 220),
         link: m.link,
         source: m.source,
         short: m.short,
@@ -267,66 +268,75 @@ export function clusterArticles(articles) {
 
 async function fetchOneFeed(feed) {
   const t0 = Date.now();
-  try {
-    const res = await safeFetch(feed.url, {
-      timeoutMs: FEED_TIMEOUT_MS,
-      maxBytes: MAX_FEED_BYTES,
-      headers: {
-        Accept: 'application/rss+xml, application/xml, text/xml, */*;q=0.8',
-      },
-    });
-    const latencyMs = Date.now() - t0;
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+  const urls = [feed.url, ...(feed.fallbackUrl ? [feed.fallbackUrl] : [])];
+  let lastError = 'Bağlantı hatası';
+
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      const res = await safeFetch(urls[i], {
+        timeoutMs: FEED_TIMEOUT_MS,
+        maxBytes: MAX_FEED_BYTES,
+        headers: {
+          Accept: 'application/rss+xml, application/xml, text/xml, */*;q=0.8',
+        },
+      });
+      const latencyMs = Date.now() - t0;
+      if (!res.ok) {
+        lastError = `HTTP ${res.status}`;
+        continue;
+      }
+      const { items } = parseFeedXml(res.text, feed);
+      if (items.length === 0) {
+        lastError = 'RSS içeriği boş veya tanınamadı';
+        continue;
+      }
+      return {
+        ok: true,
+        feed,
+        items,
+        health: {
+          id: feed.id,
+          source: feed.source,
+          short: feed.short,
+          category: feed.category,
+          healthLabel: feed.healthLabel || (i > 0 ? 'Yedek Akış' : ''),
+          group: feed.group,
+          color: feed.color,
+          url: urls[i],
+          status: latencyMs > 3000 ? 'slow' : 'ok',
+          latencyMs,
+          itemCount: items.length,
+          lastChecked: new Date().toISOString(),
+          lastSuccess: new Date().toISOString(),
+          error: null,
+        },
+      };
+    } catch (err) {
+      lastError = err.message || 'Bağlantı hatası';
     }
-    const { items } = parseFeedXml(res.text, feed);
-    if (items.length === 0) {
-      throw new Error('RSS içeriği boş veya tanınamadı');
-    }
-    return {
-      ok: true,
-      feed,
-      items,
-      health: {
-        id: feed.id,
-        source: feed.source,
-        short: feed.short,
-        category: feed.category,
-        healthLabel: feed.healthLabel || '',
-        group: feed.group,
-        color: feed.color,
-        url: feed.url,
-        status: latencyMs > 3000 ? 'slow' : 'ok',
-        latencyMs,
-        itemCount: items.length,
-        lastChecked: new Date().toISOString(),
-        lastSuccess: new Date().toISOString(),
-        error: null,
-      },
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      feed,
-      items: [],
-      health: {
-        id: feed.id,
-        source: feed.source,
-        short: feed.short,
-        category: feed.category,
-        healthLabel: feed.healthLabel || '',
-        group: feed.group,
-        color: feed.color,
-        url: feed.url,
-        status: 'error',
-        latencyMs: Date.now() - t0,
-        itemCount: 0,
-        lastChecked: new Date().toISOString(),
-        lastSuccess: null,
-        error: err.message || 'Bağlantı hatası',
-      },
-    };
   }
+
+  return {
+    ok: false,
+    feed,
+    items: [],
+    health: {
+      id: feed.id,
+      source: feed.source,
+      short: feed.short,
+      category: feed.category,
+      healthLabel: feed.healthLabel || '',
+      group: feed.group,
+      color: feed.color,
+      url: feed.url,
+      status: 'error',
+      latencyMs: Date.now() - t0,
+      itemCount: 0,
+      lastChecked: new Date().toISOString(),
+      lastSuccess: null,
+      error: lastError,
+    },
+  };
 }
 
 async function runWithConcurrency(items, worker, limit) {

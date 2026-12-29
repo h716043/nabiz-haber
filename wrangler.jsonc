@@ -10,6 +10,15 @@
       "enabled": true
     }
   },
+  "kv_namespaces": [
+    {
+      "binding": "NABIZ_CACHE",
+      "id": "95520dc1186f4dc080774c16704d14ee"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
   "routes": [
     {
       "pattern": "haber.yildizhanpos.com",

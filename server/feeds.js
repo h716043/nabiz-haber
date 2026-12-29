@@ -197,6 +197,7 @@ export const BUILTIN_FEEDS = [
     source: 'Karar',
     short: 'KRR',
     url: 'https://www.karar.com/rss',
+    fallbackUrl: 'https://news.google.com/rss/search?q=site:karar.com&hl=tr&gl=TR&ceid=TR:tr',
     siteUrl: 'https://www.karar.com',
     category: 'gundem',
     group: 'bagimsiz',

@@ -484,6 +484,7 @@ export function clusterArticles(articles) {
       related.push({
         id: m.id,
         title: m.title,
+        summary: (m.summary || '').slice(0, 220),
         link: m.link,
         source: m.source,
         short: m.short,

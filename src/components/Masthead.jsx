@@ -3,11 +3,15 @@ import {
   Activity,
   Bell,
   Bookmark,
+  Contrast,
+  Flame,
+  Headphones,
   Moon,
   RefreshCw,
   Search,
   Settings2,
   Sun,
+  Tv,
   Volume2,
   VolumeX,
   X,
@@ -45,6 +49,10 @@ export function Masthead({
   onWeatherCityChange,
   soundEnabled,
   onToggleSound,
+  onOpenMarket,
+  onOpenBrief,
+  onStartRadio,
+  onOpenLiveTv,
 }) {
   const [now, setNow] = useState(() => new Date());
 
@@ -102,10 +110,12 @@ export function Masthead({
                 const dir =
                   item.change == null ? 'flat' : item.change > 0 ? 'up' : item.change < 0 ? 'down' : 'flat';
                 return (
-                  <div
+                  <button
                     key={item.id}
-                    className="market-chip"
-                    title={`${item.label} · Kaynak: ${item.provider}`}
+                    type="button"
+                    className="market-chip market-chip-btn"
+                    onClick={() => onOpenMarket?.(item.id)}
+                    title={`${item.label} grafik ve çeviriciyi aç · Kaynak: ${item.provider}`}
                   >
                     <span className="market-sym">{item.symbol}</span>
                     <span className="market-price tabular">
@@ -114,7 +124,7 @@ export function Masthead({
                     {deltaText && (
                       <span className={`market-delta tabular ${dir}`}>{deltaText}</span>
                     )}
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -159,6 +169,37 @@ export function Masthead({
           </div>
 
           <div className="masthead-actions">
+            <button
+              type="button"
+              className="icon-btn hide-xs"
+              onClick={onOpenBrief}
+              title="60 saniyede günün özeti"
+              aria-label="Günün özeti"
+            >
+              <Flame size={15} color="var(--accent-crimson)" />
+              <span className="hide-md">Özet</span>
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn square hide-xs"
+              onClick={onStartRadio}
+              title="Son dakika haberlerini sesli dinle"
+              aria-label="Radyo modu"
+            >
+              <Headphones size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn square hide-xs"
+              onClick={onOpenLiveTv}
+              title="Canlı haber yayınları"
+              aria-label="Canlı yayınlar"
+            >
+              <Tv size={15} />
+            </button>
+
             <button
               type="button"
               className="icon-btn"
@@ -239,10 +280,10 @@ export function Masthead({
               type="button"
               className="icon-btn square"
               onClick={onToggleTheme}
-              title={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}
+              title={`Tema: ${theme === 'light' ? 'Açık → Koyu' : theme === 'dark' ? 'Koyu → OLED Siyah' : 'OLED → Açık'}`}
               aria-label="Tema değiştir"
             >
-              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+              {theme === 'light' ? <Moon size={15} /> : theme === 'dark' ? <Contrast size={15} /> : <Sun size={15} />}
             </button>
           </div>
         </div>
