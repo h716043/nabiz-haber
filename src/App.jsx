@@ -42,7 +42,7 @@ export default function App() {
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
 
   // Server data
-  const [meta, setMeta] = useState({ runtime: 'node', batches: [], categories: [], groups: [], sources: [], totalFeeds: 0 });
+  const [meta, setMeta] = useState({ runtime: null, batches: [], categories: [], groups: [], sources: [], totalFeeds: 0 });
   const [overviewItems, setOverviewItems] = useState([]);
   const [edgeHealth, setEdgeHealth] = useState(null);
   const [feedItems, setFeedItems] = useState([]);
@@ -312,9 +312,9 @@ export default function App() {
     [notificationsEnabled, keywords]
   );
 
-  // Live SSE pulse stream (Node runtime only; Cloudflare uses auto-refresh polling)
+  // Live SSE pulse stream (Node runtime only; wait until meta resolves so Cloudflare never opens EventSource)
   useEffect(() => {
-    if (meta.runtime === 'cloudflare') return;
+    if (meta.runtime !== 'node') return;
     let es;
     try {
       es = new EventSource('/api/stream');

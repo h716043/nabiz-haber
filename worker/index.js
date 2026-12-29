@@ -245,6 +245,7 @@ async function loadMarkets(ctx, { force = false } = {}) {
     }
   }
 
+  let hasCrypto = false;
   if (cryptoRes.status === 'fulfilled' && cryptoRes.value.ok) {
     try {
       const data = JSON.parse(cryptoRes.value.text);
@@ -254,6 +255,7 @@ async function loadMarkets(ctx, { force = false } = {}) {
           change: Number.isFinite(data.bitcoin.usd_24h_change) ? data.bitcoin.usd_24h_change : null,
           unit: '$', decimals: 0, provider: 'CoinGecko',
         });
+        hasCrypto = true;
       }
       if (data.ethereum?.usd) {
         items.push({
@@ -261,10 +263,47 @@ async function loadMarkets(ctx, { force = false } = {}) {
           change: Number.isFinite(data.ethereum.usd_24h_change) ? data.ethereum.usd_24h_change : null,
           unit: '$', decimals: 0, provider: 'CoinGecko',
         });
+        hasCrypto = true;
       }
-      if (data.bitcoin?.usd || data.ethereum?.usd) sources.push('CoinGecko');
+      if (hasCrypto) sources.push('CoinGecko');
     } catch {
-      // ignore
+      // fall through to Kraken
+    }
+  }
+
+  // Fallback crypto source (Kraken public Ticker) when CoinGecko rate-limits edge IPs
+  if (!hasCrypto) {
+    try {
+      const kraken = await safeEdgeFetch(
+        'https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD',
+        { timeoutMs: 5000, maxBytes: 128 * 1024 }
+      );
+      if (kraken.ok) {
+        const kd = JSON.parse(kraken.text)?.result || {};
+        const btc = kd.XXBTZUSD || kd.XBTUSD;
+        const eth = kd.XETHZUSD || kd.ETHUSD;
+        if (btc?.c?.[0]) {
+          const price = Number(btc.c[0]);
+          const open = Number(btc.o);
+          const change = open > 0 ? ((price - open) / open) * 100 : null;
+          if (Number.isFinite(price)) {
+            items.push({ id: 'BTC', symbol: 'BTC/USD', label: 'Bitcoin', price, change, unit: '$', decimals: 0, provider: 'Kraken' });
+            hasCrypto = true;
+          }
+        }
+        if (eth?.c?.[0]) {
+          const price = Number(eth.c[0]);
+          const open = Number(eth.o);
+          const change = open > 0 ? ((price - open) / open) * 100 : null;
+          if (Number.isFinite(price)) {
+            items.push({ id: 'ETH', symbol: 'ETH/USD', label: 'Ethereum', price, change, unit: '$', decimals: 0, provider: 'Kraken' });
+            hasCrypto = true;
+          }
+        }
+        if (hasCrypto) sources.push('Kraken');
+      }
+    } catch {
+      // ignore gracefully
     }
   }
 
