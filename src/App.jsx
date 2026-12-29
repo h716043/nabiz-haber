@@ -1,0 +1,1011 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, CheckCheck, Download, Trash2 } from 'lucide-react';
+import { Masthead } from './components/Masthead.jsx';
+import { BreakingTicker } from './components/BreakingTicker.jsx';
+import { NavAndFilters } from './components/NavAndFilters.jsx';
+import { FrontPage } from './components/FrontPage.jsx';
+import { CompactWireRow, EditorialCard } from './components/NewsCards.jsx';
+import { ReaderDrawer } from './components/ReaderDrawer.jsx';
+import { SourcesModal } from './components/SourcesModal.jsx';
+import { KeywordsModal } from './components/KeywordsModal.jsx';
+import { EmptyState, NewsSkeleton } from './components/EmptyAndError.jsx';
+import { useLocalStorage } from './hooks/useLocalStorage.js';
+import { processRawItems } from '../shared/newsCore.js';
+import {
+  findMatchingKeywords,
+  getCategoryLabel,
+  normalizeTr,
+} from './utils/format.js';
+
+const PAGE_STEP = 36;
+
+export default function App() {
+  // Persistent user preferences
+  const [theme, setTheme] = useLocalStorage('nabiz_theme', 'light');
+  const [viewMode, setViewMode] = useLocalStorage('nabiz_view', 'manset');
+  const [refreshInterval, setRefreshInterval] = useLocalStorage('nabiz_refresh_ms', 60000);
+  const [bookmarks, setBookmarks] = useLocalStorage('nabiz_bookmarks', []);
+  const [readList, setReadList] = useLocalStorage('nabiz_read_ids', []);
+  const [disabledSources, setDisabledSources] = useLocalStorage('nabiz_disabled_sources', []);
+  const [customFeeds, setCustomFeeds] = useLocalStorage('nabiz_custom_feeds', []);
+  const [keywords, setKeywords] = useLocalStorage('nabiz_keywords', []);
+  const [notificationsEnabled, setNotificationsEnabled] = useLocalStorage('nabiz_notif', false);
+
+  // Navigation & filters
+  const [activeCategory, setActiveCategory] = useState('tumu');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [timeWindow, setTimeWindow] = useState('all');
+  const [sortMode, setSortMode] = useState('newest');
+  const [selectedSources, setSelectedSources] = useState([]);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
+
+  // Server data
+  const [meta, setMeta] = useState({ runtime: 'node', batches: [], categories: [], groups: [], sources: [], totalFeeds: 0 });
+  const [overviewItems, setOverviewItems] = useState([]);
+  const [edgeHealth, setEdgeHealth] = useState(null);
+  const [feedItems, setFeedItems] = useState([]);
+  const [customItems, setCustomItems] = useState([]);
+  const [wireItems, setWireItems] = useState([]);
+  const [clusters, setClusters] = useState([]);
+  const [counts, setCounts] = useState({});
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [activeFeeds, setActiveFeeds] = useState(0);
+  const [totalFeeds, setTotalFeeds] = useState(0);
+  const [markets, setMarkets] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [pendingNewCount, setPendingNewCount] = useState(0);
+
+  // UI overlays
+  const [readerArticle, setReaderArticle] = useState(null);
+  const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
+  const [keywordsModalOpen, setKeywordsModalOpen] = useState(false);
+  const [toast, setToast] = useState('');
+
+  const searchInputRef = useRef(null);
+  const notifiedIdsRef = useRef(new Set());
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 2800);
+  }, []);
+
+  // Theme sync
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0d1015' : '#f6f4ee');
+    }
+  }, [theme]);
+
+  // Debounce search
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedQuery(searchQuery), 180);
+    return () => clearTimeout(id);
+  }, [searchQuery]);
+
+  // Reset pagination when filters change
+  useEffect(() => {
+    setVisibleCount(PAGE_STEP);
+  }, [activeCategory, debouncedQuery, timeWindow, sortMode, selectedSources, unreadOnly]);
+
+  const savedIds = useMemo(() => new Set(bookmarks.map((b) => b.id)), [bookmarks]);
+  const readIds = useMemo(() => new Set(readList), [readList]);
+  const disabledSet = useMemo(() => new Set(disabledSources), [disabledSources]);
+
+  const allSourcesList = useMemo(() => {
+    const customNames = customFeeds.map((f) => ({
+      name: f.name,
+      short: f.short || f.name.slice(0, 3).toUpperCase(),
+      color: '#0f766e',
+      group: 'ozel',
+      feedCount: 1,
+      categories: [f.category || 'gundem'],
+    }));
+    const seen = new Set();
+    return [...meta.sources, ...customNames].filter((s) => {
+      if (seen.has(s.name)) return false;
+      seen.add(s.name);
+      return true;
+    });
+  }, [meta.sources, customFeeds]);
+
+  const runtimeRef = useRef('node');
+  const batchesRef = useRef(['flash', 'world-biz', 'tech-life']);
+
+  const fetchMeta = useCallback(async () => {
+    try {
+      const res = await fetch('/api/meta');
+      if (res.ok) {
+        const data = await res.json();
+        runtimeRef.current = data.runtime || 'node';
+        if (Array.isArray(data.batches) && data.batches.length > 0) {
+          batchesRef.current = data.batches;
+        }
+        setMeta(data);
+        return data;
+      }
+    } catch {
+      // silent
+    }
+    return null;
+  }, []);
+
+  const fetchMarkets = useCallback(async (force = false) => {
+    try {
+      const res = await fetch(`/api/markets${force ? '?force=true' : ''}`);
+      if (res.ok) setMarkets(await res.json());
+    } catch {
+      // silent
+    }
+  }, []);
+
+  const fetchCustom = useCallback(async (feedsToLoad) => {
+    if (!feedsToLoad || feedsToLoad.length === 0) {
+      setCustomItems([]);
+      return;
+    }
+    try {
+      const res = await fetch('/api/custom-feeds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ feeds: feedsToLoad }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCustomItems(data.items || []);
+      }
+    } catch {
+      // silent
+    }
+  }, []);
+
+  const fetchOverview = useCallback(async ({ silent = false, force = false } = {}) => {
+    if (!silent) setLoading(true);
+    try {
+      if (runtimeRef.current === 'cloudflare') {
+        const batchNames = batchesRef.current;
+        const responses = await Promise.allSettled(
+          batchNames.map((name) =>
+            fetch(`/api/batch?name=${encodeURIComponent(name)}${force ? '&force=true' : ''}`).then((r) => {
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              return r.json();
+            })
+          )
+        );
+        const rawItems = [];
+        const healthList = [];
+        let fetchedAt = null;
+        for (const r of responses) {
+          if (r.status === 'fulfilled') {
+            rawItems.push(...(r.value.items || []));
+            healthList.push(...(r.value.health || []));
+            fetchedAt = r.value.fetchedAt || fetchedAt;
+          }
+        }
+        if (rawItems.length === 0) throw new Error('Canlı haber batch verisi alınamadı');
+        const processed = processRawItems(rawItems);
+        const ok = healthList.filter((h) => h.status === 'ok').length;
+        const slow = healthList.filter((h) => h.status === 'slow').length;
+        const error = healthList.filter((h) => h.status === 'error').length;
+        setOverviewItems(processed.clustered);
+        setFeedItems(processed.clustered);
+        setWireItems(processed.flat.slice(0, 25));
+        setClusters(processed.clustered.filter((a) => (a.clusterSize || 1) >= 2).slice(0, 8));
+        setCounts(processed.counts);
+        setLastUpdated(fetchedAt || new Date().toISOString());
+        setActiveFeeds(ok + slow);
+        setTotalFeeds(healthList.length);
+        setEdgeHealth({
+          summary: { total: healthList.length, ok, slow, error },
+          lastUpdated: fetchedAt || new Date().toISOString(),
+          feeds: healthList,
+        });
+        setErrorMsg('');
+        return processed.clustered;
+      }
+
+      const res = await fetch('/api/news?category=tumu&limit=200');
+      if (!res.ok) throw new Error('API yanıt vermedi');
+      const data = await res.json();
+      setOverviewItems(data.items || []);
+      setWireItems(data.wire || []);
+      setClusters(data.clusters || []);
+      setCounts(data.counts || {});
+      setLastUpdated(data.lastUpdated);
+      setActiveFeeds(data.activeFeeds || 0);
+      setTotalFeeds(data.totalFeeds || 0);
+      setErrorMsg('');
+      return data.items || [];
+    } catch (err) {
+      if (!silent) setErrorMsg('Haber sunucusuna bağlanılamadı. Sunucunun çalıştığından emin olun.');
+      return [];
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  const fetchCategoryFeed = useCallback(async () => {
+    if (activeCategory === 'kaydedilenler' || activeCategory === 'takiptekiler') {
+      return;
+    }
+    if (runtimeRef.current === 'cloudflare') {
+      // On Cloudflare Workers, all 54 feeds are already clustered in overviewItems!
+      return;
+    }
+    const params = new URLSearchParams({
+      category: activeCategory,
+      limit: '180',
+      sort: sortMode,
+      window: timeWindow,
+    });
+    if (debouncedQuery.trim()) params.set('q', debouncedQuery.trim());
+    try {
+      const res = await fetch(`/api/news?${params.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setFeedItems(data.items || []);
+      if (data.counts) setCounts(data.counts);
+      if (data.lastUpdated) setLastUpdated(data.lastUpdated);
+      if (data.activeFeeds != null) setActiveFeeds(data.activeFeeds);
+      if (data.totalFeeds != null) setTotalFeeds(data.totalFeeds);
+    } catch {
+      // fallback silently to overviewItems
+    }
+  }, [activeCategory, debouncedQuery, sortMode, timeWindow]);
+
+  // Initial load: fetch meta first so we know whether running on Cloudflare Workers or Node
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      await fetchMeta();
+      if (!active) return;
+      fetchOverview();
+      fetchMarkets();
+    })();
+    return () => { active = false; };
+  }, [fetchMeta, fetchOverview, fetchMarkets]);
+
+  // Fetch custom RSS feeds whenever list changes
+  useEffect(() => {
+    fetchCustom(customFeeds);
+  }, [customFeeds, fetchCustom]);
+
+  // Fetch targeted category/search feed
+  useEffect(() => {
+    if (activeCategory === 'tumu' && !debouncedQuery.trim() && timeWindow === 'all' && sortMode === 'newest') {
+      setFeedItems(overviewItems);
+      return;
+    }
+    fetchCategoryFeed();
+  }, [activeCategory, debouncedQuery, timeWindow, sortMode, fetchCategoryFeed, overviewItems]);
+
+  // Notify on watched keyword flash matches
+  const checkWatchNotifications = useCallback(
+    (items) => {
+      if (!notificationsEnabled || !keywords.length || typeof Notification === 'undefined') return;
+      if (Notification.permission !== 'granted') return;
+      const now = Date.now();
+      for (const item of items) {
+        if (notifiedIdsRef.current.has(item.id)) continue;
+        if (now - item.publishedAt > 20 * 60_000) continue;
+        const matches = findMatchingKeywords(item, keywords);
+        if (matches.length > 0) {
+          notifiedIdsRef.current.add(item.id);
+          try {
+            new Notification(`NABIZ · Takip: ${matches[0]}`, {
+              body: `${item.source}: ${item.title}`,
+              tag: item.id,
+            });
+          } catch {
+            // ignore notification errors
+          }
+        }
+      }
+    },
+    [notificationsEnabled, keywords]
+  );
+
+  // Live SSE pulse stream (Node runtime only; Cloudflare uses auto-refresh polling)
+  useEffect(() => {
+    if (meta.runtime === 'cloudflare') return;
+    let es;
+    try {
+      es = new EventSource('/api/stream');
+      es.onmessage = (evt) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          if (payload.type === 'update') {
+            if (payload.lastUpdated) setLastUpdated(payload.lastUpdated);
+            if (payload.newCount > 0) {
+              setPendingNewCount((prev) => prev + payload.newCount);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      };
+    } catch {
+      // ignore if EventSource unavailable
+    }
+    return () => es?.close();
+  }, [meta.runtime]);
+
+  const handleManualRefresh = useCallback(
+    async ({ silent = false } = {}) => {
+      setIsRefreshing(true);
+      try {
+        await fetch('/api/refresh', { method: 'POST' });
+        const fresh = await fetchOverview({ silent: true, force: runtimeRef.current === 'cloudflare' });
+        await fetchCategoryFeed();
+        await fetchMarkets(true);
+        if (customFeeds.length > 0) await fetchCustom(customFeeds);
+        setPendingNewCount(0);
+        checkWatchNotifications(fresh);
+        if (!silent) showToast('Haber akışı ve piyasalar güncellendi.');
+      } catch {
+        if (!silent) showToast('Yenileme sırasında bağlantı hatası oluştu.');
+      } finally {
+        setIsRefreshing(false);
+      }
+    },
+    [fetchOverview, fetchCategoryFeed, fetchMarkets, fetchCustom, customFeeds, checkWatchNotifications, showToast]
+  );
+
+  // Configurable client auto-refresh polling
+  useEffect(() => {
+    if (!refreshInterval || refreshInterval <= 0) return;
+    const id = setInterval(() => {
+      handleManualRefresh({ silent: true });
+    }, refreshInterval);
+    return () => clearInterval(id);
+  }, [refreshInterval, handleManualRefresh]);
+
+  const handleLoadPending = useCallback(async () => {
+    setPendingNewCount(0);
+    await fetchOverview({ silent: true });
+    await fetchCategoryFeed();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast('En yeni haberler yüklendi.');
+  }, [fetchOverview, fetchCategoryFeed, showToast]);
+
+  // Combined overview + custom items for counts, ticker, spotlights
+  const mergedOverview = useMemo(() => {
+    const active = [...overviewItems, ...customItems].filter((a) => !disabledSet.has(a.source));
+    active.sort((a, b) => b.publishedAt - a.publishedAt);
+    return active;
+  }, [overviewItems, customItems, disabledSet]);
+
+  const watchMatches = useMemo(() => {
+    if (!keywords.length) return [];
+    return mergedOverview.filter((a) => findMatchingKeywords(a, keywords).length > 0);
+  }, [mergedOverview, keywords]);
+
+  const breakingTickerItems = useMemo(() => {
+    const flash = mergedOverview.filter((a) => a.isFlash);
+    return (flash.length >= 6 ? flash : mergedOverview).slice(0, 12);
+  }, [mergedOverview]);
+
+  const allByCategory = useMemo(() => {
+    const map = { ekonomi: [], dunya: [], teknoloji: [], spor: [] };
+    for (const item of mergedOverview) {
+      for (const c of item.categories || [item.category]) {
+        if (map[c] && map[c].length < 4) {
+          map[c].push(item);
+        }
+      }
+    }
+    return map;
+  }, [mergedOverview]);
+
+  // Final filtered article list for active view
+  const filteredArticles = useMemo(() => {
+    let base;
+    if (activeCategory === 'kaydedilenler') {
+      base = bookmarks;
+    } else if (activeCategory === 'takiptekiler') {
+      base = watchMatches;
+    } else if (
+      runtimeRef.current === 'cloudflare' ||
+      (activeCategory === 'tumu' && !debouncedQuery.trim() && timeWindow === 'all' && sortMode === 'newest')
+    ) {
+      base = mergedOverview.filter((a) => {
+        if (activeCategory === 'sondakika') {
+          return a.isFlash || (a.categories || [a.category]).includes('sondakika');
+        }
+        if (activeCategory !== 'tumu') {
+          return (a.categories || [a.category]).includes(activeCategory);
+        }
+        return true;
+      });
+    } else {
+      // Include matching custom items alongside targeted server query
+      const qNorm = normalizeTr(debouncedQuery);
+      const matchingCustom = customItems.filter((a) => {
+        if (activeCategory !== 'tumu' && activeCategory !== 'sondakika' && a.category !== activeCategory) {
+          return false;
+        }
+        if (activeCategory === 'sondakika' && !a.isFlash) return false;
+        if (qNorm && !normalizeTr(`${a.title} ${a.summary} ${a.source}`).includes(qNorm)) return false;
+        return true;
+      });
+      const seen = new Set();
+      base = [...feedItems, ...matchingCustom].filter((a) => {
+        if (seen.has(a.id)) return false;
+        seen.add(a.id);
+        return true;
+      });
+    }
+
+    // Apply client-side source disable/selection, unread, and search on local tabs
+    let list = base.filter((a) => {
+      if (activeCategory !== 'kaydedilenler' && disabledSet.has(a.source)) return false;
+      if (selectedSources.length > 0) {
+        const matchesSrc =
+          selectedSources.includes(a.source) ||
+          (a.related || []).some((r) => selectedSources.includes(r.source));
+        if (!matchesSrc) return false;
+      }
+      if (unreadOnly && readIds.has(a.id)) return false;
+      if (timeWindow !== 'all' && runtimeRef.current === 'cloudflare') {
+        const nowMs = Date.now();
+        const map = {
+          '30m': 30 * 60_000,
+          '1h': 60 * 60_000,
+          '6h': 6 * 60 * 60_000,
+          '24h': 24 * 60 * 60_000,
+          today: nowMs - new Date(nowMs).setHours(0, 0, 0, 0),
+        };
+        if (map[timeWindow] != null && nowMs - a.publishedAt > map[timeWindow]) return false;
+      }
+      if (debouncedQuery.trim() && (runtimeRef.current === 'cloudflare' || activeCategory === 'kaydedilenler' || activeCategory === 'takiptekiler')) {
+        const hay = normalizeTr(`${a.title} ${a.summary} ${a.source}`);
+        const terms = normalizeTr(debouncedQuery).split(' ').filter(Boolean);
+        if (!terms.every((t) => hay.includes(t))) return false;
+      }
+      return true;
+    });
+
+    if (sortMode === 'clustered') {
+      list = [...list].sort((a, b) => (b.clusterSize || 1) - (a.clusterSize || 1) || b.publishedAt - a.publishedAt);
+    } else if (sortMode === 'flash') {
+      list = [...list].sort((a, b) => Number(b.isFlash) - Number(a.isFlash) || b.publishedAt - a.publishedAt);
+    } else {
+      list = [...list].sort((a, b) => b.publishedAt - a.publishedAt);
+    }
+
+    return list;
+  }, [
+    activeCategory,
+    bookmarks,
+    watchMatches,
+    mergedOverview,
+    feedItems,
+    customItems,
+    disabledSet,
+    selectedSources,
+    unreadOnly,
+    readIds,
+    debouncedQuery,
+    timeWindow,
+    sortMode,
+  ]);
+
+  const visibleArticles = useMemo(
+    () => filteredArticles.slice(0, visibleCount),
+    [filteredArticles, visibleCount]
+  );
+
+  const visibleWire = useMemo(
+    () => wireItems.filter((a) => !disabledSet.has(a.source)),
+    [wireItems, disabledSet]
+  );
+
+  const visibleClusters = useMemo(
+    () => clusters.filter((a) => !disabledSet.has(a.source)),
+    [clusters, disabledSet]
+  );
+
+  // Actions
+  const markRead = useCallback(
+    (id) => {
+      setReadList((prev) => {
+        if (prev.includes(id)) return prev;
+        const next = [id, ...prev];
+        return next.length > 600 ? next.slice(0, 600) : next;
+      });
+    },
+    [setReadList]
+  );
+
+  const openArticle = useCallback(
+    (article) => {
+      setReaderArticle(article);
+      markRead(article.id);
+    },
+    [markRead]
+  );
+
+  const toggleSave = useCallback(
+    (article) => {
+      setBookmarks((prev) => {
+        const exists = prev.some((b) => b.id === article.id);
+        if (exists) {
+          showToast('Kaydedilenlerden çıkarıldı.');
+          return prev.filter((b) => b.id !== article.id);
+        }
+        showToast('Kaydedilenlere eklendi.');
+        return [article, ...prev];
+      });
+    },
+    [setBookmarks, showToast]
+  );
+
+  const readerIndex = readerArticle
+    ? filteredArticles.findIndex((a) => a.id === readerArticle.id)
+    : -1;
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    function onKeyDown(e) {
+      const tag = e.target?.tagName?.toLowerCase();
+      const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+
+      if (e.key === 'Escape') {
+        if (readerArticle) setReaderArticle(null);
+        else if (sourcesModalOpen) setSourcesModalOpen(false);
+        else if (keywordsModalOpen) setKeywordsModalOpen(false);
+        return;
+      }
+
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'r' || e.key === 'R') {
+        handleManualRefresh();
+      } else if (e.key === 'j' && filteredArticles.length > 0) {
+        const nextIdx = readerIndex < 0 ? 0 : Math.min(filteredArticles.length - 1, readerIndex + 1);
+        openArticle(filteredArticles[nextIdx]);
+      } else if (e.key === 'k' && readerIndex > 0) {
+        openArticle(filteredArticles[readerIndex - 1]);
+      } else if ((e.key === 'b' || e.key === 'B') && readerArticle) {
+        toggleSave(readerArticle);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    readerArticle,
+    readerIndex,
+    sourcesModalOpen,
+    keywordsModalOpen,
+    filteredArticles,
+    handleManualRefresh,
+    openArticle,
+    toggleSave,
+  ]);
+
+  const toggleSourceEnabled = (sourceName) => {
+    setDisabledSources((prev) =>
+      prev.includes(sourceName) ? prev.filter((s) => s !== sourceName) : [...prev, sourceName]
+    );
+  };
+
+  const toggleGroupSources = (_, names) => {
+    setDisabledSources((prev) => {
+      const allDisabled = names.every((n) => prev.includes(n));
+      if (allDisabled) {
+        return prev.filter((n) => !names.includes(n));
+      }
+      return Array.from(new Set([...prev, ...names]));
+    });
+  };
+
+  const toggleSelectedSource = (name) => {
+    setSelectedSources((prev) =>
+      prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]
+    );
+  };
+
+  const handleToggleNotifications = async () => {
+    if (notificationsEnabled) {
+      setNotificationsEnabled(false);
+      showToast('Bildirimler kapatıldı.');
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      showToast('Bu tarayıcı bildirimleri desteklemiyor.');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      setNotificationsEnabled(true);
+      showToast('Takip kelimesi bildirimleri açıldı.');
+    } else {
+      showToast('Bildirim izni verilmedi.');
+    }
+  };
+
+  const exportBookmarks = () => {
+    const blob = new Blob([JSON.stringify(bookmarks, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nabiz-kaydedilenler-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const markAllVisibleRead = () => {
+    setReadList((prev) => {
+      const next = new Set(prev);
+      for (const a of filteredArticles.slice(0, 200)) next.add(a.id);
+      return Array.from(next).slice(0, 600);
+    });
+    showToast('Görünen haberler okundu işaretlendi.');
+  };
+
+  const useFrontPage =
+    viewMode === 'manset' &&
+    !debouncedQuery.trim() &&
+    activeCategory !== 'kaydedilenler' &&
+    activeCategory !== 'takiptekiler' &&
+    filteredArticles.length >= 5;
+
+  return (
+    <div>
+      <Masthead
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchInputRef={searchInputRef}
+        activeFeeds={activeFeeds}
+        totalFeeds={totalFeeds}
+        lastUpdated={lastUpdated}
+        isRefreshing={isRefreshing}
+        onRefresh={() => handleManualRefresh()}
+        refreshInterval={refreshInterval}
+        onRefreshIntervalChange={setRefreshInterval}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        bookmarkCount={bookmarks.length}
+        onOpenBookmarks={() => setActiveCategory('kaydedilenler')}
+        watchCount={keywords.length}
+        watchMatchCount={watchMatches.length}
+        onOpenKeywords={() => setKeywordsModalOpen(true)}
+        onOpenSources={() => setSourcesModalOpen(true)}
+        onGoHome={() => {
+          setActiveCategory('tumu');
+          setSearchQuery('');
+          setSelectedSources([]);
+          setTimeWindow('all');
+          setUnreadOnly(false);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        markets={markets}
+      />
+
+      <BreakingTicker items={breakingTickerItems} onSelectArticle={openArticle} />
+
+      <NavAndFilters
+        activeCategory={activeCategory}
+        onCategoryChange={(cat) => {
+          setActiveCategory(cat);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        counts={counts}
+        watchMatchCount={watchMatches.length}
+        bookmarkCount={bookmarks.length}
+        timeWindow={timeWindow}
+        onTimeWindowChange={setTimeWindow}
+        sortMode={sortMode}
+        onSortModeChange={setSortMode}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        unreadOnly={unreadOnly}
+        onToggleUnreadOnly={() => setUnreadOnly((u) => !u)}
+        sources={allSourcesList}
+        selectedSources={selectedSources}
+        onToggleSelectedSource={toggleSelectedSource}
+        onClearSelectedSources={() => setSelectedSources([])}
+        totalFiltered={filteredArticles.length}
+      />
+
+      {pendingNewCount > 0 && (
+        <div className="new-pill-wrap">
+          <button type="button" className="new-pill" onClick={handleLoadPending}>
+            <ArrowUp size={14} />
+            <span>{pendingNewCount} yeni haber geldi · Göster</span>
+          </button>
+        </div>
+      )}
+
+      <main className="main-area">
+        <div className="container">
+          {/* Active filter / special tab context strip */}
+          {(activeCategory === 'kaydedilenler' ||
+            activeCategory === 'takiptekiler' ||
+            debouncedQuery.trim() ||
+            selectedSources.length > 0 ||
+            disabledSources.length > 0) && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                marginBottom: 16,
+                padding: '10px 14px',
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                fontSize: 13,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ color: 'var(--ink-strong)' }}>
+                  {activeCategory === 'kaydedilenler'
+                    ? 'Kaydedilen Haberler'
+                    : activeCategory === 'takiptekiler'
+                    ? 'Anahtar Kelime Takiptekiler'
+                    : getCategoryLabel(activeCategory)}
+                </strong>
+                {debouncedQuery.trim() && (
+                  <span className="src-pill">Arama: “{debouncedQuery.trim()}”</span>
+                )}
+                {selectedSources.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="src-pill"
+                    style={{ border: '1px solid var(--border-strong)', cursor: 'pointer' }}
+                    onClick={() => toggleSelectedSource(s)}
+                  >
+                    {s} ×
+                  </button>
+                ))}
+                {disabledSources.length > 0 && (
+                  <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                    ({disabledSources.length} kaynak gizli)
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {activeCategory === 'takiptekiler' && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ height: 30, padding: '0 10px', fontSize: 12 }}
+                    onClick={() => setKeywordsModalOpen(true)}
+                  >
+                    Kelimeleri Yönet
+                  </button>
+                )}
+                {activeCategory === 'kaydedilenler' && bookmarks.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ height: 30, padding: '0 10px', fontSize: 12 }}
+                      onClick={exportBookmarks}
+                    >
+                      <Download size={13} />
+                      JSON Dışa Aktar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ height: 30, padding: '0 10px', fontSize: 12, color: 'var(--down)' }}
+                      onClick={() => {
+                        setBookmarks([]);
+                        showToast('Kaydedilenler temizlendi.');
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      Temizle
+                    </button>
+                  </>
+                )}
+                {unreadOnly && filteredArticles.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ height: 30, padding: '0 10px', fontSize: 12 }}
+                    onClick={markAllVisibleRead}
+                  >
+                    <CheckCheck size={13} />
+                    Hepsini Okundu İşaretle
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {loading ? (
+            <NewsSkeleton />
+          ) : errorMsg && overviewItems.length === 0 ? (
+            <EmptyState
+              title="Canlı akışa ulaşılamıyor"
+              description={errorMsg}
+              actionLabel="Tekrar Dene"
+              onAction={() => handleManualRefresh()}
+            />
+          ) : visibleArticles.length === 0 ? (
+            <EmptyState
+              title={
+                activeCategory === 'kaydedilenler'
+                  ? 'Henüz kaydedilmiş haber yok'
+                  : activeCategory === 'takiptekiler'
+                  ? keywords.length === 0
+                    ? 'Takip kelimesi eklenmedi'
+                    : 'Eşleşen haber bulunamadı'
+                  : 'Filtreye uygun haber bulunamadı'
+              }
+              description={
+                activeCategory === 'kaydedilenler'
+                  ? 'Daha sonra okumak istediğin haberlerdeki yer imi simgesine tıklayarak buraya ekleyebilirsin.'
+                  : activeCategory === 'takiptekiler'
+                  ? 'İlgilendiğin konu, şehir veya takım adlarını ekleyerek anlık eşleşmeleri burada görebilirsin.'
+                  : 'Arama terimini, zaman aralığını veya seçili kaynak filtrelerini genişletmeyi dene.'
+              }
+              actionLabel={
+                activeCategory === 'takiptekiler'
+                  ? 'Takip Kelimesi Ekle'
+                  : 'Filtreleri Sıfırla'
+              }
+              onAction={() => {
+                if (activeCategory === 'takiptekiler') {
+                  setKeywordsModalOpen(true);
+                } else {
+                  setSearchQuery('');
+                  setTimeWindow('all');
+                  setSelectedSources([]);
+                  setUnreadOnly(false);
+                  setActiveCategory('tumu');
+                }
+              }}
+            />
+          ) : useFrontPage ? (
+            <FrontPage
+              articles={visibleArticles}
+              wireItems={visibleWire}
+              clusters={activeCategory === 'tumu' ? visibleClusters : []}
+              showSpotlights={activeCategory === 'tumu'}
+              allByCategory={allByCategory}
+              searchQuery={debouncedQuery}
+              savedIds={savedIds}
+              readIds={readIds}
+              keywords={keywords}
+              onOpenArticle={openArticle}
+              onToggleSave={toggleSave}
+              onSelectCategory={(cat) => {
+                setActiveCategory(cat);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          ) : viewMode === 'list' ? (
+            <div className="compact-list">
+              {visibleArticles.map((item) => (
+                <CompactWireRow
+                  key={item.id}
+                  article={item}
+                  query={debouncedQuery}
+                  isSaved={savedIds.has(item.id)}
+                  isRead={readIds.has(item.id)}
+                  keywords={keywords}
+                  onOpen={openArticle}
+                  onToggleSave={toggleSave}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="news-grid">
+              {visibleArticles.map((item) => (
+                <EditorialCard
+                  key={item.id}
+                  article={item}
+                  query={debouncedQuery}
+                  isSaved={savedIds.has(item.id)}
+                  isRead={readIds.has(item.id)}
+                  keywords={keywords}
+                  onOpen={openArticle}
+                  onToggleSave={toggleSave}
+                />
+              ))}
+            </div>
+          )}
+
+          {!loading && visibleArticles.length < filteredArticles.length && (
+            <div className="load-more-wrap">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setVisibleCount((c) => c + PAGE_STEP)}
+              >
+                Daha Fazla Haber Göster ({filteredArticles.length - visibleArticles.length} kaldı)
+              </button>
+            </div>
+          )}
+        </div>
+      </main>
+
+      <footer className="site-footer">
+        <div className="container footer-inner">
+          <div>
+            <strong style={{ color: 'var(--ink-strong)' }}>NABIZ</strong> — Açık RSS kaynaklarından anlık derlenen bağımsız haber takip arayüzü. Tüm haberler orijinal yayıncılarına aittir.
+          </div>
+          <div className="shortcuts-hint">
+            <span><kbd className="kbd">/</kbd> Ara</span>
+            <span><kbd className="kbd">J</kbd>/<kbd className="kbd">K</kbd> Gezin</span>
+            <span><kbd className="kbd">B</kbd> Kaydet</span>
+            <span><kbd className="kbd">R</kbd> Yenile</span>
+            <span><kbd className="kbd">Esc</kbd> Kapat</span>
+          </div>
+        </div>
+      </footer>
+
+      <ReaderDrawer
+        article={readerArticle}
+        isSaved={readerArticle ? savedIds.has(readerArticle.id) : false}
+        hasPrev={readerIndex > 0}
+        hasNext={readerIndex >= 0 && readerIndex < filteredArticles.length - 1}
+        onPrev={() => readerIndex > 0 && openArticle(filteredArticles[readerIndex - 1])}
+        onNext={() =>
+          readerIndex >= 0 &&
+          readerIndex < filteredArticles.length - 1 &&
+          openArticle(filteredArticles[readerIndex + 1])
+        }
+        onClose={() => setReaderArticle(null)}
+        onToggleSave={toggleSave}
+        onToast={showToast}
+      />
+
+      <SourcesModal
+        open={sourcesModalOpen}
+        onClose={() => setSourcesModalOpen(false)}
+        sources={meta.sources}
+        groups={meta.groups}
+        disabledSources={disabledSources}
+        onToggleSource={toggleSourceEnabled}
+        onEnableAll={() => setDisabledSources([])}
+        onDisableGroup={toggleGroupSources}
+        customFeeds={customFeeds}
+        onAddCustomFeed={(feed) => {
+          setCustomFeeds((prev) => (prev.some((f) => f.url === feed.url) ? prev : [feed, ...prev]));
+          showToast(`${feed.name} kaynaklara eklendi.`);
+        }}
+        onRemoveCustomFeed={(url) => {
+          setCustomFeeds((prev) => prev.filter((f) => f.url !== url));
+          showToast('Özel kaynak kaldırıldı.');
+        }}
+        edgeHealth={edgeHealth}
+      />
+
+      <KeywordsModal
+        open={keywordsModalOpen}
+        onClose={() => setKeywordsModalOpen(false)}
+        keywords={keywords}
+        onAddKeyword={(kw) => {
+          setKeywords((prev) =>
+            prev.some((k) => normalizeTr(k) === normalizeTr(kw)) ? prev : [...prev, kw]
+          );
+          showToast(`"${kw}" takibe alındı.`);
+        }}
+        onRemoveKeyword={(kw) => setKeywords((prev) => prev.filter((k) => k !== kw))}
+        notificationsEnabled={notificationsEnabled}
+        onToggleNotifications={handleToggleNotifications}
+      />
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}

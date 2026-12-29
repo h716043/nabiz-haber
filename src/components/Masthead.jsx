@@ -1,0 +1,232 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  Bell,
+  Bookmark,
+  Moon,
+  RefreshCw,
+  Search,
+  Settings2,
+  Sun,
+  X,
+} from 'lucide-react';
+import {
+  formatLiveClock,
+  formatMastheadDate,
+  formatMarketPrice,
+  formatPercent,
+} from '../utils/format.js';
+
+export function Masthead({
+  searchQuery,
+  onSearchChange,
+  searchInputRef,
+  activeFeeds,
+  totalFeeds,
+  lastUpdated,
+  isRefreshing,
+  onRefresh,
+  refreshInterval,
+  onRefreshIntervalChange,
+  theme,
+  onToggleTheme,
+  bookmarkCount,
+  onOpenBookmarks,
+  watchCount,
+  watchMatchCount,
+  onOpenKeywords,
+  onOpenSources,
+  onGoHome,
+  markets,
+}) {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const healthDotClass =
+    totalFeeds === 0 ? 'warn' : activeFeeds >= totalFeeds * 0.75 ? 'ok' : 'warn';
+
+  const lastUpdateTime = lastUpdated
+    ? new Intl.DateTimeFormat('tr-TR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(new Date(lastUpdated))
+    : '—';
+
+  return (
+    <>
+      <div className="utility-bar">
+        <div className="container utility-inner">
+          <div className="utility-left">
+            <button
+              type="button"
+              className="live-pill"
+              onClick={onOpenSources}
+              title="Kaynak sağlığı ve yayın durumu"
+            >
+              <span className={`pulse-dot ${healthDotClass}`} />
+              <span>
+                CANLI · {totalFeeds > 0 ? `${activeFeeds}/${totalFeeds}` : 'Bağlanıyor'}
+              </span>
+              <span style={{ opacity: 0.7 }}>· {lastUpdateTime}</span>
+            </button>
+            <span className="utility-date">{formatMastheadDate(now)}</span>
+            <span className="utility-clock tabular">{formatLiveClock(now)}</span>
+          </div>
+          <span className="utility-note hide-xs">
+            Bağımsız çok kaynaklı anlık haber akışı
+          </span>
+        </div>
+      </div>
+
+      {markets?.items?.length > 0 && (
+        <div className="market-bar" aria-label="Canlı piyasa verileri">
+          <div className="container market-bar-inner">
+            <div className="market-strip">
+              {markets.items.map((item) => {
+                const deltaText = formatPercent(item.change);
+                const dir =
+                  item.change == null ? 'flat' : item.change > 0 ? 'up' : item.change < 0 ? 'down' : 'flat';
+                return (
+                  <div
+                    key={item.id}
+                    className="market-chip"
+                    title={`${item.label} · Kaynak: ${item.provider}`}
+                  >
+                    <span className="market-sym">{item.symbol}</span>
+                    <span className="market-price tabular">
+                      {formatMarketPrice(item.price, item.unit, item.decimals)}
+                    </span>
+                    {deltaText && (
+                      <span className={`market-delta tabular ${dir}`}>{deltaText}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <header className="masthead">
+        <div className="container masthead-inner">
+          <button type="button" className="brand-btn" onClick={onGoHome}>
+            <div className="brand-mark" aria-hidden="true">
+              <Activity size={22} strokeWidth={2.5} />
+            </div>
+            <div className="brand-text">
+              <span className="brand-name">NABIZ</span>
+              <span className="brand-sub">Güncel · Flaş · Son Dakika</span>
+            </div>
+          </button>
+
+          <div className="masthead-search" role="search">
+            <Search size={16} className="search-icon" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Haber, konu, şehir veya kaynak ara…"
+              aria-label="Haberlerde ara"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                className="search-clear"
+                onClick={() => onSearchChange('')}
+                aria-label="Aramayı temizle"
+              >
+                <X size={13} />
+              </button>
+            ) : (
+              <span className="search-kbd">/</span>
+            )}
+          </div>
+
+          <div className="masthead-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenKeywords}
+              title="Anahtar kelime takibi ve bildirimler"
+              aria-label="Anahtar kelime takibi"
+            >
+              <Bell size={15} />
+              <span className="hide-xs">Takip</span>
+              {watchMatchCount > 0 ? (
+                <span className="btn-badge">{watchMatchCount > 99 ? '99+' : watchMatchCount}</span>
+              ) : watchCount > 0 ? (
+                <span className="btn-badge" style={{ background: 'var(--accent-amber)' }}>
+                  {watchCount}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenBookmarks}
+              title="Kaydedilen haberler"
+              aria-label="Kaydedilen haberler"
+            >
+              <Bookmark size={15} />
+              <span className="hide-xs">Kayıtlı</span>
+              {bookmarkCount > 0 && <span className="btn-badge">{bookmarkCount}</span>}
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenSources}
+              title="Kaynaklar ve özel RSS ekle"
+              aria-label="Kaynakları yönet"
+            >
+              <Settings2 size={15} />
+              <span className="hide-xs">Kaynaklar</span>
+            </button>
+
+            <select
+              className="refresh-select hide-xs"
+              value={refreshInterval}
+              onChange={(e) => onRefreshIntervalChange(Number(e.target.value))}
+              aria-label="Otomatik yenileme aralığı"
+              title="Otomatik yenileme sıklığı"
+            >
+              <option value={0}>Oto: Kapalı</option>
+              <option value={30000}>Oto: 30 sn</option>
+              <option value={60000}>Oto: 1 dk</option>
+              <option value={180000}>Oto: 3 dk</option>
+              <option value={300000}>Oto: 5 dk</option>
+            </select>
+
+            <button
+              type="button"
+              className="icon-btn square"
+              onClick={onRefresh}
+              disabled={isRefreshing}
+              title="Şimdi yenile (R)"
+              aria-label="Haberleri yenile"
+            >
+              <RefreshCw size={15} className={isRefreshing ? 'spin' : ''} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn square"
+              onClick={onToggleTheme}
+              title={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}
+              aria-label="Tema değiştir"
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+          </div>
+        </div>
+      </header>
+    </>
+  );
+}

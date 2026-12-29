@@ -1,0 +1,572 @@
+import * as cheerio from 'cheerio';
+import { BUILTIN_FEEDS, CATEGORIES, SOURCE_GROUPS, UNIQUE_SOURCES } from '../server/feeds.js';
+import {
+  BATCH_GROUPS,
+  buildCounts,
+  parseFeedXml,
+  processRawItems,
+} from '../shared/newsCore.js';
+import { safeEdgeFetch, sanitizeHttpUrl } from '../shared/safeUrl.js';
+
+const CACHE_TTL_SEC = 60;
+const MARKETS_TTL_SEC = 60;
+const ARTICLE_TTL_SEC = 600;
+const MAX_FEED_BYTES = 2.5 * 1024 * 1024;
+const BATCH_NAMES = Object.keys(BATCH_GROUPS);
+
+function jsonResponse(data, { status = 200, cacheSeconds = 0 } = {}) {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+  };
+  if (cacheSeconds > 0) {
+    headers['Cache-Control'] = `public, max-age=${cacheSeconds}, s-maxage=${cacheSeconds}`;
+  } else {
+    headers['Cache-Control'] = 'no-store';
+  }
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function logEvent(level, event, details = {}) {
+  const entry = JSON.stringify({ level, event, ts: new Date().toISOString(), ...details });
+  if (level === 'error') console.error(entry);
+  else console.log(entry);
+}
+
+function cacheKeyUrl(key) {
+  return `https://nabiz-cache.internal/${key}`;
+}
+
+async function readCache(key) {
+  try {
+    const res = await caches.default.match(cacheKeyUrl(key));
+    if (!res) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(ctx, key, data, ttlSec) {
+  const res = new Response(JSON.stringify(data), {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${ttlSec}`,
+    },
+  });
+  ctx.waitUntil(caches.default.put(cacheKeyUrl(key), res).catch(() => {}));
+}
+
+async function fetchOneFeed(feed) {
+  const t0 = Date.now();
+  try {
+    const res = await safeEdgeFetch(feed.url, {
+      timeoutMs: 8500,
+      maxBytes: MAX_FEED_BYTES,
+      headers: {
+        Accept: 'application/rss+xml, application/xml, text/xml, */*;q=0.8',
+      },
+    });
+    const latencyMs = Date.now() - t0;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { items } = parseFeedXml(res.text, feed);
+    if (items.length === 0) throw new Error('RSS içeriği boş veya tanınamadı');
+    return {
+      ok: true,
+      items,
+      health: {
+        id: feed.id,
+        source: feed.source,
+        short: feed.short,
+        category: feed.category,
+        healthLabel: feed.healthLabel || '',
+        group: feed.group,
+        color: feed.color,
+        url: feed.url,
+        status: latencyMs > 3000 ? 'slow' : 'ok',
+        latencyMs,
+        itemCount: items.length,
+        lastChecked: new Date().toISOString(),
+        lastSuccess: new Date().toISOString(),
+        error: null,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      items: [],
+      health: {
+        id: feed.id,
+        source: feed.source,
+        short: feed.short,
+        category: feed.category,
+        healthLabel: feed.healthLabel || '',
+        group: feed.group,
+        color: feed.color,
+        url: feed.url,
+        status: 'error',
+        latencyMs: Date.now() - t0,
+        itemCount: 0,
+        lastChecked: new Date().toISOString(),
+        lastSuccess: null,
+        error: err.message || 'Bağlantı hatası',
+      },
+    };
+  }
+}
+
+async function loadBatch(batchName, ctx, { force = false } = {}) {
+  const categories = BATCH_GROUPS[batchName];
+  if (!categories) throw new Error(`Geçersiz batch adı: ${batchName}`);
+
+  const key = `batch-v1-${batchName}`;
+  if (!force) {
+    const cached = await readCache(key);
+    if (cached) return { ...cached, cached: true };
+  }
+
+  const feeds = BUILTIN_FEEDS.filter((f) => categories.includes(f.category));
+  const results = await Promise.all(feeds.map(fetchOneFeed));
+
+  const items = [];
+  const health = [];
+  for (const r of results) {
+    health.push(r.health);
+    if (r.items.length > 0) items.push(...r.items);
+  }
+
+  const payload = {
+    batch: batchName,
+    items,
+    health,
+    fetchedAt: new Date().toISOString(),
+    cached: false,
+  };
+
+  if (items.length > 0) {
+    writeCache(ctx, key, payload, CACHE_TTL_SEC);
+  }
+  return payload;
+}
+
+function parseTrNumber(str) {
+  if (typeof str === 'number') return str;
+  if (!str || typeof str !== 'string') return null;
+  const cleaned = str.replace(/[$₺€£%\s]/g, '').replace(/\./g, '').replace(',', '.');
+  const val = Number(cleaned);
+  return Number.isFinite(val) ? val : null;
+}
+
+function parseTcmbXml(xml) {
+  const items = [];
+  for (const code of ['USD', 'EUR', 'GBP']) {
+    const re = new RegExp(`<Currency[^>]*CurrencyCode="${code}"[^>]*>([\\s\\S]*?)<\\/Currency>`, 'i');
+    const m = xml.match(re);
+    if (!m) continue;
+    const sellMatch = m[1].match(/<ForexSelling>([\d.]+)<\/ForexSelling>/i);
+    if (!sellMatch) continue;
+    const price = Number(sellMatch[1]);
+    if (!Number.isFinite(price)) continue;
+    items.push({
+      id: code,
+      symbol: `${code}/TRY`,
+      label: code === 'USD' ? 'Dolar' : code === 'EUR' ? 'Euro' : 'Sterlin',
+      price,
+      change: null,
+      unit: '₺',
+      decimals: 4,
+      provider: 'TCMB',
+    });
+  }
+  return items;
+}
+
+async function loadMarkets(ctx, { force = false } = {}) {
+  const key = 'markets-v1';
+  if (!force) {
+    const cached = await readCache(key);
+    if (cached) return cached;
+  }
+
+  const [truncgilRes, cryptoRes] = await Promise.allSettled([
+    safeEdgeFetch('https://finans.truncgil.com/today.json', { timeoutMs: 6000, maxBytes: 512 * 1024 }),
+    safeEdgeFetch(
+      'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd,try&include_24hr_change=true',
+      { timeoutMs: 6000, maxBytes: 128 * 1024 }
+    ),
+  ]);
+
+  const items = [];
+  const sources = [];
+  let providerDate = null;
+
+  if (truncgilRes.status === 'fulfilled' && truncgilRes.value.ok) {
+    try {
+      const data = JSON.parse(truncgilRes.value.text);
+      const specs = [
+        { key: 'USD', id: 'USD', symbol: 'USD/TRY', label: 'Dolar', unit: '₺', decimals: 2 },
+        { key: 'EUR', id: 'EUR', symbol: 'EUR/TRY', label: 'Euro', unit: '₺', decimals: 2 },
+        { key: 'GBP', id: 'GBP', symbol: 'GBP/TRY', label: 'Sterlin', unit: '₺', decimals: 2 },
+        { key: 'gram-altin', id: 'GAU', symbol: 'G.Altın', label: 'Gram Altın', unit: '₺', decimals: 0 },
+        { key: 'ceyrek-altin', id: 'CEYREK', symbol: 'Çeyrek', label: 'Çeyrek Altın', unit: '₺', decimals: 0 },
+        { key: 'ons', id: 'XAU', symbol: 'Ons', label: 'Ons Altın', unit: '$', decimals: 0 },
+        { key: 'gumus', id: 'XAG', symbol: 'Gümüş', label: 'Gümüş (Gr)', unit: '₺', decimals: 2 },
+      ];
+      for (const s of specs) {
+        const entry = data[s.key];
+        if (!entry) continue;
+        const price = parseTrNumber(entry['Satış'] ?? entry['Alış']);
+        const change = parseTrNumber(entry['Değişim']);
+        if (price == null || price <= 0) continue;
+        items.push({ id: s.id, symbol: s.symbol, label: s.label, price, change, unit: s.unit, decimals: s.decimals, provider: 'Piyasa' });
+      }
+      if (items.length > 0) {
+        sources.push('Truncgil Finans');
+        providerDate = data.Update_Date || null;
+      }
+    } catch {
+      // fall through to TCMB
+    }
+  }
+
+  if (items.length === 0) {
+    try {
+      const tcmb = await safeEdgeFetch('https://www.tcmb.gov.tr/kurlar/today.xml', { timeoutMs: 6000, maxBytes: 256 * 1024 });
+      if (tcmb.ok) {
+        const parsed = parseTcmbXml(tcmb.text);
+        if (parsed.length > 0) {
+          items.push(...parsed);
+          sources.push('TCMB');
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (cryptoRes.status === 'fulfilled' && cryptoRes.value.ok) {
+    try {
+      const data = JSON.parse(cryptoRes.value.text);
+      if (data.bitcoin?.usd) {
+        items.push({
+          id: 'BTC', symbol: 'BTC/USD', label: 'Bitcoin', price: data.bitcoin.usd,
+          change: Number.isFinite(data.bitcoin.usd_24h_change) ? data.bitcoin.usd_24h_change : null,
+          unit: '$', decimals: 0, provider: 'CoinGecko',
+        });
+      }
+      if (data.ethereum?.usd) {
+        items.push({
+          id: 'ETH', symbol: 'ETH/USD', label: 'Ethereum', price: data.ethereum.usd,
+          change: Number.isFinite(data.ethereum.usd_24h_change) ? data.ethereum.usd_24h_change : null,
+          unit: '$', decimals: 0, provider: 'CoinGecko',
+        });
+      }
+      if (data.bitcoin?.usd || data.ethereum?.usd) sources.push('CoinGecko');
+    } catch {
+      // ignore
+    }
+  }
+
+  const payload = { items, sources, providerDate, updatedAt: new Date().toISOString(), isStale: false };
+  if (items.length > 0) writeCache(ctx, key, payload, MARKETS_TTL_SEC);
+  return payload;
+}
+
+const REMOVE_SELECTORS = [
+  'script', 'style', 'noscript', 'iframe', 'svg', 'form', 'button', 'input',
+  'nav', 'header', 'footer', 'aside', 'figure figcaption', '.advertisement',
+  '.ads', '.ad-container', '.related', '.related-news', '.related-articles',
+  '.share', '.social-share', '.comments', '.comment-section', '.newsletter',
+  '.breadcrumb', '.tags', '.cookie', '.modal', '[aria-hidden="true"]',
+  '[role="navigation"]', '[role="banner"]', '[role="complementary"]',
+].join(',');
+
+const CONTENT_CANDIDATES = [
+  '[itemprop="articleBody"]', 'article .article-body', 'article .article-content',
+  '.news-detail-text', '.news-content', '.haber-metni', '.haber-icerik',
+  '.story-body', '.entry-content', '.post-content', '.article-text',
+  '.content-text', '.detail-content', 'main article', 'article', 'main',
+];
+
+const NOISE_LINE_RE =
+  /^(paylaş|abone ol|bizi takip|haberlerimizi\s+google|google['’]?da\s+takip|yorum yap|ilgili haberler|son dakika haberleri|reklam|etiketler|çerez politikası|google news|whatsapp|facebook|twitter|telegram|haberleri\s+takip\s+et)/i;
+
+function extractArticleFromHtml(html, baseUrl) {
+  const $ = cheerio.load(html);
+  const title = (
+    $('meta[property="og:title"]').attr('content') ||
+    $('h1').first().text() ||
+    $('title').text() || ''
+  ).replace(/\s+/g, ' ').trim();
+  const description = (
+    $('meta[property="og:description"]').attr('content') ||
+    $('meta[name="description"]').attr('content') || ''
+  ).replace(/\s+/g, ' ').trim();
+
+  const rawImg = $('meta[property="og:image"], meta[name="twitter:image"]').first().attr('content') || '';
+  let image = '';
+  if (rawImg) {
+    try { image = sanitizeHttpUrl(new URL(rawImg, baseUrl).toString()); } catch { image = ''; }
+  }
+
+  const author = (
+    $('meta[name="author"]').attr('content') ||
+    $('[rel="author"]').first().text() ||
+    $('[itemprop="author"]').first().text() || ''
+  ).replace(/\s+/g, ' ').trim().slice(0, 80);
+
+  const publishedTime =
+    $('meta[property="article:published_time"]').attr('content') ||
+    $('time[datetime]').first().attr('datetime') || '';
+
+  $(REMOVE_SELECTORS).remove();
+
+  let bestContainer = null;
+  let bestScore = 0;
+  for (const selector of CONTENT_CANDIDATES) {
+    $(selector).each((_, el) => {
+      const $el = $(el);
+      let textLen = 0;
+      let pCount = 0;
+      $el.find('p').each((__, p) => {
+        const t = $(p).text().replace(/\s+/g, ' ').trim();
+        if (t.length >= 40) { textLen += t.length; pCount += 1; }
+      });
+      const score = textLen + pCount * 60;
+      if (score > bestScore) { bestScore = score; bestContainer = $el; }
+    });
+    if (bestScore >= 500) break;
+  }
+
+  const root = bestContainer || $('body');
+  const blocks = [];
+  const seen = new Set();
+
+  root.find('h2, h3, p, blockquote').each((_, el) => {
+    const tag = el.tagName?.toLowerCase();
+    const text = $(el).text().replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    if ((tag === 'h2' || tag === 'h3') && (text.length < 4 || text.length > 180)) return;
+    if (tag === 'p' && text.length < 32) return;
+    if (tag === 'blockquote' && text.length < 25) return;
+    if (NOISE_LINE_RE.test(text)) return;
+    if (/©|\btüm hakları saklıdır\b|\bizinsiz kullanılamaz\b|\bkaynak gösterilerek\b/i.test(text)) return;
+    const key = text.slice(0, 120).toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    blocks.push({ type: tag, text });
+  });
+
+  const finalBlocks = blocks.slice(0, 90);
+  const wordCount = finalBlocks.reduce((acc, b) => acc + b.text.split(/\s+/).length, 0);
+  return {
+    title,
+    description,
+    image,
+    author,
+    publishedTime,
+    blocks: finalBlocks,
+    wordCount,
+    readingMinutes: Math.max(1, Math.round(wordCount / 210)),
+    sourceUrl: baseUrl,
+    extractedOk: finalBlocks.length >= 2 && wordCount >= 40,
+  };
+}
+
+async function handleArticle(url, ctx) {
+  const rawUrl = url.searchParams.get('url');
+  if (!rawUrl) return jsonResponse({ error: 'Eksik URL parametresi.' }, { status: 400 });
+
+  const key = `article-v1-${encodeURIComponent(rawUrl).slice(0, 180)}`;
+  const cached = await readCache(key);
+  if (cached) return jsonResponse(cached, { cacheSeconds: ARTICLE_TTL_SEC });
+
+  try {
+    const res = await safeEdgeFetch(rawUrl, {
+      timeoutMs: 9000,
+      maxBytes: 2.5 * 1024 * 1024,
+      headers: {
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+        'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.6',
+      },
+    });
+    if (!res.ok) throw new Error(`Kaynak sayfa yanıt vermedi (HTTP ${res.status}).`);
+    if (!/(text\/html|application\/xhtml\+xml)/i.test(res.contentType)) {
+      throw new Error('Bu bağlantı okunabilir bir haber sayfası değil.');
+    }
+    const data = extractArticleFromHtml(res.text, res.url);
+    writeCache(ctx, key, data, ARTICLE_TTL_SEC);
+    return jsonResponse(data, { cacheSeconds: ARTICLE_TTL_SEC });
+  } catch (err) {
+    return jsonResponse(
+      { error: err.message || 'Tam metin yüklenemedi.', extractedOk: false, blocks: [] },
+      { status: 400 }
+    );
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (!pathname.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+
+    try {
+      if (pathname === '/api/meta' && request.method === 'GET') {
+        return jsonResponse({
+          runtime: 'cloudflare',
+          batches: BATCH_NAMES,
+          categories: CATEGORIES,
+          groups: SOURCE_GROUPS,
+          sources: UNIQUE_SOURCES,
+          totalFeeds: BUILTIN_FEEDS.length,
+        }, { cacheSeconds: 300 });
+      }
+
+      if (pathname === '/api/batch' && request.method === 'GET') {
+        const name = url.searchParams.get('name') || 'flash';
+        if (!BATCH_GROUPS[name]) {
+          return jsonResponse({ error: 'Geçersiz batch parametresi.' }, { status: 400 });
+        }
+        const force = url.searchParams.get('force') === 'true';
+        const data = await loadBatch(name, ctx, { force });
+        return jsonResponse(data, { cacheSeconds: force ? 0 : CACHE_TTL_SEC });
+      }
+
+      if (pathname === '/api/news' && request.method === 'GET') {
+        // Standalone API endpoint: fetches flash batch fresh + merges any warm cached batches
+        // (stays well below the 50-subrequest limit on Cloudflare Workers Free Plan)
+        const flashData = await loadBatch('flash', ctx);
+        const [wbCached, tlCached] = await Promise.all([
+          readCache('batch-v1-world-biz'),
+          readCache('batch-v1-tech-life'),
+        ]);
+        const rawItems = [
+          ...flashData.items,
+          ...(wbCached?.items || []),
+          ...(tlCached?.items || []),
+        ];
+        const health = [
+          ...flashData.health,
+          ...(wbCached?.health || []),
+          ...(tlCached?.health || []),
+        ];
+        const processed = processRawItems(rawItems);
+        const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit')) || 60));
+        return jsonResponse({
+          items: processed.clustered.slice(0, limit),
+          total: processed.clustered.length,
+          hasMore: processed.clustered.length > limit,
+          counts: buildCounts(processed.clustered),
+          clusters: processed.clustered.filter((a) => a.clusterSize >= 2).slice(0, 8),
+          wire: processed.flat.slice(0, 25),
+          lastUpdated: flashData.fetchedAt,
+          isRefreshing: false,
+          activeFeeds: health.filter((h) => h.status !== 'error').length,
+          totalFeeds: health.length,
+        }, { cacheSeconds: 30 });
+      }
+
+      if (pathname === '/api/health' && request.method === 'GET') {
+        const cachedBatches = await Promise.all(
+          BATCH_NAMES.map((name) => readCache(`batch-v1-${name}`))
+        );
+        let feeds = cachedBatches.flatMap((b) => b?.health || []);
+        if (feeds.length === 0) {
+          const flashData = await loadBatch('flash', ctx);
+          feeds = flashData.health;
+        }
+        const ok = feeds.filter((h) => h.status === 'ok').length;
+        const slow = feeds.filter((h) => h.status === 'slow').length;
+        const error = feeds.filter((h) => h.status === 'error').length;
+        return jsonResponse({
+          summary: { total: feeds.length, ok, slow, error },
+          lastUpdated: new Date().toISOString(),
+          feeds,
+        });
+      }
+
+      if (pathname === '/api/markets' && request.method === 'GET') {
+        const force = url.searchParams.get('force') === 'true';
+        const data = await loadMarkets(ctx, { force });
+        return jsonResponse(data, { cacheSeconds: force ? 0 : MARKETS_TTL_SEC });
+      }
+
+      if (pathname === '/api/refresh' && request.method === 'POST') {
+        await Promise.all([
+          ...BATCH_NAMES.map((name) => caches.default.delete(cacheKeyUrl(`batch-v1-${name}`)).catch(() => {})),
+          caches.default.delete(cacheKeyUrl('markets-v1')).catch(() => {}),
+        ]);
+        return jsonResponse({ ok: true, cleared: true, lastUpdated: new Date().toISOString(), newCount: 0 });
+      }
+
+      if (pathname === '/api/article' && request.method === 'GET') {
+        return handleArticle(url, ctx);
+      }
+
+      if (pathname === '/api/feeds/validate' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        if (!body.url || typeof body.url !== 'string') {
+          return jsonResponse({ error: 'Lütfen geçerli bir RSS/Atom adresi girin.' }, { status: 400 });
+        }
+        const fetched = await safeEdgeFetch(body.url.trim(), {
+          timeoutMs: 7000,
+          maxBytes: 2 * 1024 * 1024,
+          headers: { Accept: 'application/rss+xml, application/xml, text/xml, */*;q=0.8' },
+        });
+        if (!fetched.ok) {
+          return jsonResponse({ error: `Kaynak HTTP ${fetched.status} yanıtı döndürdü.` }, { status: 400 });
+        }
+        const parsed = parseFeedXml(fetched.text, { source: body.name || 'Özel Kaynak' });
+        if (parsed.items.length === 0) {
+          return jsonResponse({ error: 'Bu adreste geçerli RSS veya Atom haberi bulunamadı.' }, { status: 400 });
+        }
+        return jsonResponse({
+          ok: true,
+          url: fetched.url,
+          title: parsed.title || body.name || 'Özel Kaynak',
+          itemCount: parsed.items.length,
+          sample: parsed.items.slice(0, 3).map((i) => ({ title: i.title, publishedIso: i.publishedIso })),
+        });
+      }
+
+      if (pathname === '/api/custom-feeds' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const feeds = Array.isArray(body.feeds) ? body.feeds.slice(0, 10) : [];
+        const results = await Promise.all(
+          feeds
+            .filter((f) => f && typeof f.url === 'string')
+            .map((f) =>
+              fetchOneFeed({
+                id: `custom-${String(f.name || f.url).slice(0, 20)}`,
+                source: String(f.name || 'Özel Kaynak').slice(0, 40),
+                short: String(f.short || f.name || 'RSS').slice(0, 3).toUpperCase(),
+                url: f.url,
+                category: f.category || 'gundem',
+                group: 'ozel',
+                color: '#0F766E',
+                isFlashFeed: Boolean(f.isFlashFeed),
+              })
+            )
+        );
+        const items = results.flatMap((r) => r.items);
+        const health = results.map((r) => r.health);
+        const processed = processRawItems(items);
+        return jsonResponse({ items: processed.clustered, health });
+      }
+
+      if (pathname === '/api/stream') {
+        return jsonResponse({ mode: 'poll' });
+      }
+
+      return jsonResponse({ error: 'Endpoint bulunamadı.' }, { status: 404 });
+    } catch (err) {
+      logEvent('error', 'worker_api_error', { path: pathname, message: err?.message });
+      return jsonResponse({ error: 'İstek işlenirken hata oluştu.', detail: err?.message }, { status: 500 });
+    }
+  },
+};

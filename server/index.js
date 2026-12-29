@@ -1,0 +1,230 @@
+import express from 'express';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { BUILTIN_FEEDS, CATEGORIES, SOURCE_GROUPS, UNIQUE_SOURCES } from './feeds.js';
+import { aggregator } from './aggregator.js';
+import { getMarkets } from './markets.js';
+import { fetchReadableArticle } from './reader.js';
+import { parseFeedXml } from './rssParser.js';
+import { safeFetch } from './security.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DIST_DIR = path.resolve(__dirname, '../dist');
+const PORT = Number(process.env.PORT) || 3456;
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '256kb' }));
+
+// Basic security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+app.get('/api/meta', (req, res) => {
+  res.json({
+    categories: CATEGORIES,
+    groups: SOURCE_GROUPS,
+    sources: UNIQUE_SOURCES,
+    totalFeeds: BUILTIN_FEEDS.length,
+  });
+});
+
+app.get('/api/news', async (req, res) => {
+  try {
+    await aggregator.ensureLoaded();
+    const {
+      category = 'tumu',
+      q = '',
+      sources = '',
+      window: windowKey = 'all',
+      sort = 'newest',
+      cluster = 'true',
+      flashOnly = 'false',
+      limit = '60',
+      offset = '0',
+    } = req.query;
+
+    const sourceList =
+      typeof sources === 'string' && sources.trim()
+        ? sources.split(',').map((s) => s.trim()).filter(Boolean)
+        : null;
+
+    const safeLimit = Math.max(1, Math.min(200, Number(limit) || 60));
+    const safeOffset = Math.max(0, Number(offset) || 0);
+
+    const payload = aggregator.query({
+      category: String(category),
+      q: String(q).slice(0, 120),
+      sources: sourceList,
+      windowKey: String(windowKey),
+      sort: String(sort),
+      cluster: cluster !== 'false',
+      flashOnly: flashOnly === 'true',
+      limit: safeLimit,
+      offset: safeOffset,
+    });
+
+    res.json({
+      ...payload,
+      clusters: safeOffset === 0 ? aggregator.getTopClusters(8) : [],
+      wire: safeOffset === 0 ? aggregator.getWire(25) : [],
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Haber akışı alınırken hata oluştu.', detail: err.message });
+  }
+});
+
+app.post('/api/custom-feeds', async (req, res) => {
+  try {
+    const { feeds } = req.body || {};
+    const result = await aggregator.fetchCustomFeeds(feeds);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Özel kaynaklar alınamadı.' });
+  }
+});
+
+app.post('/api/feeds/validate', async (req, res) => {
+  try {
+    const { url, name } = req.body || {};
+    if (!url || typeof url !== 'string') {
+      return res.status(400).json({ error: 'Lütfen geçerli bir RSS/Atom adresi girin.' });
+    }
+    const fetched = await safeFetch(url.trim(), {
+      timeoutMs: 7000,
+      maxBytes: 2 * 1024 * 1024,
+      headers: {
+        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+      },
+    });
+    if (!fetched.ok) {
+      return res.status(400).json({ error: `Kaynak HTTP ${fetched.status} yanıtı döndürdü.` });
+    }
+    const parsed = parseFeedXml(fetched.text, { source: name || 'Özel Kaynak' });
+    if (parsed.items.length === 0) {
+      return res.status(400).json({ error: 'Bu adreste geçerli RSS veya Atom haberi bulunamadı.' });
+    }
+    res.json({
+      ok: true,
+      url: fetched.url,
+      title: parsed.title || name || 'Özel Kaynak',
+      itemCount: parsed.items.length,
+      sample: parsed.items.slice(0, 3).map((i) => ({ title: i.title, publishedIso: i.publishedIso })),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'RSS adresi doğrulanamadı.' });
+  }
+});
+
+app.get('/api/health', async (req, res) => {
+  await aggregator.ensureLoaded();
+  res.json(aggregator.getHealth());
+});
+
+app.get('/api/markets', async (req, res) => {
+  try {
+    const force = req.query.force === 'true';
+    const data = await getMarkets({ force });
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: 'Piyasa verileri alınamadı.', items: [] });
+  }
+});
+
+let lastManualRefresh = 0;
+app.post('/api/refresh', async (req, res) => {
+  const now = Date.now();
+  if (now - lastManualRefresh < 8000) {
+    return res.json({
+      throttled: true,
+      total: aggregator.articles.length,
+      lastUpdated: aggregator.lastUpdated,
+      newCount: 0,
+    });
+  }
+  lastManualRefresh = now;
+  try {
+    const result = await aggregator.refresh({ force: true });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/article', async (req, res) => {
+  const rawUrl = req.query.url;
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    return res.status(400).json({ error: 'Eksik URL parametresi.' });
+  }
+  try {
+    const data = await fetchReadableArticle(rawUrl);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({
+      error: err.message || 'Tam metin yüklenemedi.',
+      extractedOk: false,
+      blocks: [],
+    });
+  }
+});
+
+// Server-Sent Events stream for real-time refresh pulses
+app.get('/api/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  res.write(`data: ${JSON.stringify({ type: 'connected', lastUpdated: aggregator.lastUpdated })}\n\n`);
+
+  const unsubscribe = aggregator.subscribe((evt) => {
+    res.write(`data: ${JSON.stringify(evt)}\n\n`);
+  });
+
+  const keepAlive = setInterval(() => {
+    res.write(': ping\n\n');
+  }, 25_000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    unsubscribe();
+  });
+});
+
+// Serve static production build when dist exists
+if (fs.existsSync(DIST_DIR)) {
+  app.use(
+    express.static(DIST_DIR, {
+      maxAge: '1h',
+      setHeaders(res, filePath) {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    })
+  );
+  app.get('/{*splat}', (req, res) => {
+    if (req.path.startsWith('/api/')) {
+      return res.status(404).json({ error: 'Endpoint bulunamadı.' });
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
+}
+
+app.listen(PORT, () => {
+  console.log(`NABIZ sunucusu çalışıyor: http://localhost:${PORT}`);
+  // Warm up news + markets immediately on start
+  aggregator.startAutoRefresh();
+  aggregator.refresh({ force: true }).then((s) => {
+    console.log(`İlk tarama tamamlandı: ${s.total} haber kümesi (${s.durationMs}ms)`);
+  }).catch((e) => {
+    console.error('İlk tarama hatası:', e.message);
+  });
+  getMarkets().catch(() => {});
+});
