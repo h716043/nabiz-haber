@@ -7,6 +7,7 @@ import {
   processRawItems,
 } from '../shared/newsCore.js';
 import { safeEdgeFetch, sanitizeHttpUrl } from '../shared/safeUrl.js';
+import { fetchCityWeather } from '../shared/weather.js';
 
 const CACHE_TTL_SEC = 60;
 const MARKETS_TTL_SEC = 60;
@@ -450,6 +451,12 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    // Enforce HTTPS cleanly for custom domain so mobile Chrome never loads insecure HTTP
+    if (url.protocol === 'http:' && url.hostname === 'haber.yildizhanpos.com') {
+      url.protocol = 'https:';
+      return Response.redirect(url.toString(), 301);
+    }
+
     if (!pathname.startsWith('/api/')) {
       return env.ASSETS.fetch(request);
     }
@@ -533,6 +540,20 @@ export default {
         const force = url.searchParams.get('force') === 'true';
         const data = await loadMarkets(ctx, { force });
         return jsonResponse(data, { cacheSeconds: force ? 0 : MARKETS_TTL_SEC });
+      }
+
+      if (pathname === '/api/weather' && request.method === 'GET') {
+        const city = (url.searchParams.get('city') || 'istanbul').toLowerCase();
+        const key = `weather-v1-${city}`;
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 600 });
+        try {
+          const data = await fetchCityWeather(city);
+          writeCache(ctx, key, data, 900);
+          return jsonResponse(data, { cacheSeconds: 600 });
+        } catch (err) {
+          return jsonResponse({ error: err.message || 'Hava durumu alınamadı.' }, { status: 502 });
+        }
       }
 
       if (pathname === '/api/refresh' && request.method === 'POST') {

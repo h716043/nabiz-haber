@@ -8,8 +8,11 @@ import {
   Search,
   Settings2,
   Sun,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { WeatherBadge } from './WeatherBadge.jsx';
 import {
   formatLiveClock,
   formatMastheadDate,
@@ -38,6 +41,10 @@ export function Masthead({
   onOpenSources,
   onGoHome,
   markets,
+  weatherCity,
+  onWeatherCityChange,
+  soundEnabled,
+  onToggleSound,
 }) {
   const [now, setNow] = useState(() => new Date());
 
@@ -77,9 +84,12 @@ export function Masthead({
             <span className="utility-date">{formatMastheadDate(now)}</span>
             <span className="utility-clock tabular">{formatLiveClock(now)}</span>
           </div>
-          <span className="utility-note hide-xs">
-            Bağımsız çok kaynaklı anlık haber akışı
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <WeatherBadge cityId={weatherCity} onCityChange={onWeatherCityChange} />
+            <span className="utility-note hide-xs">
+              Bağımsız çok kaynaklı anlık haber akışı
+            </span>
+          </div>
         </div>
       </div>
 
@@ -203,6 +213,16 @@ export function Masthead({
               <option value={180000}>Oto: 3 dk</option>
               <option value={300000}>Oto: 5 dk</option>
             </select>
+
+            <button
+              type="button"
+              className={`icon-btn square hide-xs ${soundEnabled ? 'active' : ''}`}
+              onClick={onToggleSound}
+              title={soundEnabled ? 'Flaş sesli uyarısını kapat' : 'Flaş sesli uyarısını aç'}
+              aria-label="Flaş sesli uyarısı"
+            >
+              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            </button>
 
             <button
               type="button"

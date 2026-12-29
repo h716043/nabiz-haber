@@ -542,3 +542,51 @@ export function processRawItems(rawItems, nowMs = Date.now(), maxItems = 1800) {
   const clustered = clusterArticles(trimmed);
   return { flat: trimmed, clustered, counts: buildCounts(clustered) };
 }
+
+const TREND_STOPWORDS = new Set([
+  ...TURKISH_STOPWORDS,
+  'aciklama', 'aciklamasi', 'ilk', 'buyuk', 'yuzde', 'milyar', 'milyon', 'tl',
+  'basladi', 'tamamlandi', 'geldi', 'dikkat', 'iste', 'neler', 'nerede', 'ne',
+  'zaman', 'kac', 'hangisi', 'neden', 'kim', 'belli', 'ortalik', 'savas', 'yıl',
+  'yil', 'yili', 'yilin', 'yeni', 'eski', 'olan', 'olacak', 'oldu', 'edildi',
+  'yapilan', 'yapti', 'iliskin', 'hakkinda', 'yonelik', 'sonrasi', 'oncesi',
+  'gore', 'karsi', 'aralik', 'ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran',
+  'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', '2025', '2026', '2027',
+  'resmi', 'kritik', 'onemli', 'karar', 'karari', 'uyari', 'uyarisi', 'mesaji',
+  'video', 'foto', 'detay', 'detaylar', 'detaylari', 'ozel', 'transfer',
+]);
+
+export function extractTrendingTopics(articles = [], limit = 10) {
+  const freq = new Map();
+  const display = new Map();
+
+  for (const a of articles.slice(0, 500)) {
+    const rawWords = String(a.title || '')
+      .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    const seenInTitle = new Set();
+
+    for (const raw of rawWords) {
+      const cleaned = raw.replace(/['’].*$/, '').trim();
+      if (cleaned.length < 4) continue;
+      const norm = normalizeTr(cleaned);
+      if (!norm || norm.length < 4 || /^\d+$/.test(norm)) continue;
+      if (TREND_STOPWORDS.has(norm) || seenInTitle.has(norm)) continue;
+      seenInTitle.add(norm);
+      freq.set(norm, (freq.get(norm) || 0) + 1);
+      if (!display.has(norm) || /^[A-ZÇĞİÖŞÜ]/.test(cleaned)) {
+        display.set(norm, cleaned);
+      }
+    }
+  }
+
+  return Array.from(freq.entries())
+    .filter(([, count]) => count >= 4)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([norm, count]) => ({
+      term: display.get(norm) || norm,
+      count,
+    }));
+}

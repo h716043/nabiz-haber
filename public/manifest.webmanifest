@@ -1,0 +1,33 @@
+{
+  "name": "NABIZ — Güncel, Flaş ve Son Dakika Haber",
+  "short_name": "NABIZ",
+  "description": "Türkiye ve dünyadan 54 canlı kaynakla anlık, flaş ve son dakika haber takip uygulaması.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "lang": "tr",
+  "background_color": "#F6F4EE",
+  "theme_color": "#C81E1E",
+  "categories": ["news", "magazines"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

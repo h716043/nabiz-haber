@@ -8,6 +8,7 @@ import {
   FileText,
   Layers,
   Loader2,
+  Share2,
   X,
   Zap,
 } from 'lucide-react';
@@ -33,11 +34,13 @@ export function ReaderDrawer({
   const [loadingFull, setLoadingFull] = useState(false);
   const [fullData, setFullData] = useState(null);
   const [fullError, setFullError] = useState('');
+  const [readProgress, setReadProgress] = useState(0);
 
   useEffect(() => {
     setFullData(null);
     setFullError('');
     setLoadingFull(false);
+    setReadProgress(0);
   }, [article?.id]);
 
   if (!article) return null;
@@ -74,6 +77,19 @@ export function ReaderDrawer({
     } catch {
       onToast?.('Bağlantı kopyalanamadı.');
     }
+  }
+
+  async function shareArticle() {
+    if (!safeLink) return;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title: article.title, text: article.summary || article.title, url: safeLink });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    copyLink();
   }
 
   const displayImage = fullData?.image || article.image;
@@ -144,6 +160,15 @@ export function ReaderDrawer({
             <button
               type="button"
               className="icon-btn square"
+              onClick={shareArticle}
+              title="Haberi paylaş"
+              aria-label="Paylaş"
+            >
+              <Share2 size={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn square"
               onClick={copyLink}
               title="Bağlantıyı kopyala"
               aria-label="Bağlantıyı kopyala"
@@ -162,7 +187,18 @@ export function ReaderDrawer({
           </div>
         </div>
 
-        <div className="reader-scroll">
+        <div className="reader-progress-track" aria-hidden="true">
+          <div className="reader-progress-fill" style={{ width: `${readProgress}%` }} />
+        </div>
+
+        <div
+          className="reader-scroll"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const max = el.scrollHeight - el.clientHeight;
+            setReadProgress(max > 0 ? Math.min(100, Math.round((el.scrollTop / max) * 100)) : 100);
+          }}
+        >
           <div className="badges-row">
             {article.isFlash && (
               <span className="badge-flash">

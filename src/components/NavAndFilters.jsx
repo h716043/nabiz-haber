@@ -45,6 +45,8 @@ export function NavAndFilters({
   onToggleSelectedSource,
   onClearSelectedSources,
   totalFiltered,
+  trendingTopics = [],
+  onSelectTopic,
 }) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const popRef = useRef(null);
@@ -233,6 +235,23 @@ export function NavAndFilters({
             </div>
           </div>
         </div>
+
+        {trendingTopics.length > 0 && (
+          <div className="trending-strip" aria-label="Gündemdeki konular">
+            <span className="trending-label">Gündem:</span>
+            {trendingTopics.map((t) => (
+              <button
+                key={t.term}
+                type="button"
+                className="trend-pill"
+                onClick={() => onSelectTopic(t.term)}
+                title={`${t.count} haberde geçiyor`}
+              >
+                <span>#{t.term}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

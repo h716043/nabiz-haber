@@ -8,6 +8,7 @@ import { getMarkets } from './markets.js';
 import { fetchReadableArticle } from './reader.js';
 import { parseFeedXml } from './rssParser.js';
 import { safeFetch } from './security.js';
+import { fetchCityWeather } from '../shared/weather.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -133,6 +134,22 @@ app.get('/api/markets', async (req, res) => {
     res.json(data);
   } catch (err) {
     res.status(502).json({ error: 'Piyasa verileri alınamadı.', items: [] });
+  }
+});
+
+const weatherCache = new Map();
+app.get('/api/weather', async (req, res) => {
+  const city = String(req.query.city || 'istanbul').toLowerCase();
+  const cached = weatherCache.get(city);
+  if (cached && Date.now() - cached.ts < 15 * 60_000) {
+    return res.json(cached.data);
+  }
+  try {
+    const data = await fetchCityWeather(city);
+    weatherCache.set(city, { ts: Date.now(), data });
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err.message || 'Hava durumu alınamadı.' });
   }
 });
 

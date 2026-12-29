@@ -9,8 +9,9 @@ import { ReaderDrawer } from './components/ReaderDrawer.jsx';
 import { SourcesModal } from './components/SourcesModal.jsx';
 import { KeywordsModal } from './components/KeywordsModal.jsx';
 import { EmptyState, NewsSkeleton } from './components/EmptyAndError.jsx';
+import { MobileBottomNav } from './components/MobileBottomNav.jsx';
 import { useLocalStorage } from './hooks/useLocalStorage.js';
-import { processRawItems } from '../shared/newsCore.js';
+import { extractTrendingTopics, processRawItems } from '../shared/newsCore.js';
 import {
   findMatchingKeywords,
   getCategoryLabel,
@@ -30,6 +31,8 @@ export default function App() {
   const [customFeeds, setCustomFeeds] = useLocalStorage('nabiz_custom_feeds', []);
   const [keywords, setKeywords] = useLocalStorage('nabiz_keywords', []);
   const [notificationsEnabled, setNotificationsEnabled] = useLocalStorage('nabiz_notif', false);
+  const [weatherCity, setWeatherCity] = useLocalStorage('nabiz_weather_city', 'istanbul');
+  const [soundEnabled, setSoundEnabled] = useLocalStorage('nabiz_sound', false);
 
   // Navigation & filters
   const [activeCategory, setActiveCategory] = useState('tumu');
@@ -74,6 +77,28 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(''), 2800);
   }, []);
+
+  const playFlashChime = useCallback(() => {
+    if (!soundEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.14);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.24);
+    } catch {
+      // ignore audio autoplay restrictions
+    }
+  }, [soundEnabled]);
 
   // Theme sync
   useEffect(() => {
@@ -325,6 +350,7 @@ export default function App() {
             if (payload.lastUpdated) setLastUpdated(payload.lastUpdated);
             if (payload.newCount > 0) {
               setPendingNewCount((prev) => prev + payload.newCount);
+              playFlashChime();
             }
           }
         } catch {
@@ -335,7 +361,7 @@ export default function App() {
       // ignore if EventSource unavailable
     }
     return () => es?.close();
-  }, [meta.runtime]);
+  }, [meta.runtime, playFlashChime]);
 
   const handleManualRefresh = useCallback(
     async ({ silent = false } = {}) => {
@@ -391,6 +417,11 @@ export default function App() {
     const flash = mergedOverview.filter((a) => a.isFlash);
     return (flash.length >= 6 ? flash : mergedOverview).slice(0, 12);
   }, [mergedOverview]);
+
+  const trendingTopics = useMemo(
+    () => extractTrendingTopics(mergedOverview, 10),
+    [mergedOverview]
+  );
 
   const allByCategory = useMemo(() => {
     const map = { ekonomi: [], dunya: [], teknoloji: [], spor: [] };
@@ -690,6 +721,19 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         markets={markets}
+        weatherCity={weatherCity}
+        onWeatherCityChange={(city) => {
+          setWeatherCity(city);
+          showToast('Hava durumu şehri güncellendi.');
+        }}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => {
+          setSoundEnabled((prev) => {
+            const next = !prev;
+            showToast(next ? 'Flaş sesli uyarısı açıldı.' : 'Flaş sesli uyarısı kapatıldı.');
+            return next;
+          });
+        }}
       />
 
       <BreakingTicker items={breakingTickerItems} onSelectArticle={openArticle} />
@@ -716,6 +760,12 @@ export default function App() {
         onToggleSelectedSource={toggleSelectedSource}
         onClearSelectedSources={() => setSelectedSources([])}
         totalFiltered={filteredArticles.length}
+        trendingTopics={trendingTopics}
+        onSelectTopic={(term) => {
+          setSearchQuery(term);
+          setActiveCategory('tumu');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
 
       {pendingNewCount > 0 && (
@@ -1003,6 +1053,34 @@ export default function App() {
         onRemoveKeyword={(kw) => setKeywords((prev) => prev.filter((k) => k !== kw))}
         notificationsEnabled={notificationsEnabled}
         onToggleNotifications={handleToggleNotifications}
+      />
+
+      <MobileBottomNav
+        activeCategory={activeCategory}
+        viewMode={viewMode}
+        bookmarkCount={bookmarks.length}
+        onSelectHome={() => {
+          setActiveCategory('tumu');
+          setViewMode('manset');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onSelectFlash={() => {
+          setActiveCategory('sondakika');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onSelectWire={() => {
+          setActiveCategory('tumu');
+          setViewMode('list');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onFocusSearch={() => {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          setTimeout(() => searchInputRef.current?.focus(), 200);
+        }}
+        onSelectSaved={() => {
+          setActiveCategory('kaydedilenler');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
 
       {toast && <div className="toast">{toast}</div>}
