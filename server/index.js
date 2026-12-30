@@ -234,6 +234,15 @@ app.get('/api/push/public-key', (req, res) => {
   res.json({ publicKey: '' });
 });
 
+app.get('/api/version', (req, res) => {
+  res.json({
+    androidVersion: '1.0.3',
+    versionCode: 4,
+    apkUrl: 'https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk',
+    releaseUrl: 'https://github.com/h716043/nabiz-haber/releases/latest',
+  });
+});
+
 let lastManualRefresh = 0;
 app.post('/api/refresh', async (req, res) => {
   const now = Date.now();

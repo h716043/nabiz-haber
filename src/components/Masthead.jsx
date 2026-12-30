@@ -1,18 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
   Bell,
   Bookmark,
+  ChevronDown,
   Contrast,
   Download,
   Flame,
+  Grid2x2,
   Headphones,
   Monitor,
   Moon,
   RefreshCw,
   Search,
   Settings2,
+  ShieldCheck,
   Sun,
   Sunrise,
   Tv,
@@ -63,13 +66,24 @@ export function Masthead({
   onOpenWall,
   onOpenAnalytics,
   onOpenMorning,
+  onOpenLegal,
 }) {
   const [now, setNow] = useState(() => new Date());
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef(null);
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    function onOutside(e) {
+      if (toolsRef.current && !toolsRef.current.contains(e.target)) setToolsOpen(false);
+    }
+    if (toolsOpen) document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [toolsOpen]);
 
   const healthDotClass =
     totalFeeds === 0 ? 'warn' : activeFeeds >= totalFeeds * 0.75 ? 'ok' : 'warn';
@@ -212,45 +226,51 @@ export function Masthead({
               <Headphones size={15} />
             </button>
 
-            <button
-              type="button"
-              className="icon-btn square hide-xs"
-              onClick={onOpenLiveTv}
-              title="Canlı haber yayınları"
-              aria-label="Canlı yayınlar"
-            >
-              <Tv size={15} />
-            </button>
+            <div className="popover-wrap hide-xs" ref={toolsRef}>
+              <button
+                type="button"
+                className={`icon-btn ${toolsOpen ? 'active' : ''}`}
+                onClick={() => setToolsOpen((o) => !o)}
+                title="Diğer araçlar: Haber Duvarı, Medya Analizi, Sabah Paneli, Canlı TV"
+                aria-label="Araçlar"
+              >
+                <Grid2x2 size={15} />
+                <span className="hide-md">Araçlar</span>
+                <ChevronDown size={13} />
+              </button>
 
-            <button
-              type="button"
-              className="icon-btn square hide-xs"
-              onClick={onOpenWall}
-              title="Tam ekran haber duvarı"
-              aria-label="Haber duvarı"
-            >
-              <Monitor size={15} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn square hide-xs"
-              onClick={onOpenAnalytics}
-              title="Gündem ve medya analizi"
-              aria-label="Medya analizi"
-            >
-              <BarChart3 size={15} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn square hide-xs"
-              onClick={onOpenMorning}
-              title="Sabah özeti, namaz vakitleri ve ekonomi takvimi"
-              aria-label="Sabah paneli"
-            >
-              <Sunrise size={15} />
-            </button>
+              {toolsOpen && (
+                <div className="popover-menu" style={{ left: 'auto', right: 0, width: 248, padding: 6 }}>
+                  {[
+                    { icon: Monitor, label: 'Haber Duvarı', desc: 'Tam ekran canlı ekran modu', fn: onOpenWall },
+                    { icon: BarChart3, label: 'Medya Analizi', desc: 'Kategori, hız ve gürültü raporu', fn: onOpenAnalytics },
+                    { icon: Sunrise, label: 'Sabah & Ekonomi', desc: 'Namaz vakitleri, tatil, takvim', fn: onOpenMorning },
+                    { icon: Tv, label: 'Canlı Yayınlar', desc: 'Resmi TV haber kanalları', fn: onOpenLiveTv },
+                    { icon: ShieldCheck, label: 'Künye & Gizlilik', desc: 'Kaynak politikası ve iletişim', fn: onOpenLegal },
+                  ].map((item) => {
+                    const ItemIcon = item.icon;
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        className="popover-item"
+                        style={{ padding: '8px 10px', justifyContent: 'flex-start', gap: 10 }}
+                        onClick={() => {
+                          setToolsOpen(false);
+                          item.fn?.();
+                        }}
+                      >
+                        <ItemIcon size={16} color="var(--accent-crimson)" style={{ flexShrink: 0 }} />
+                        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.25 }}>
+                          <strong style={{ fontSize: 13, color: 'var(--ink-strong)' }}>{item.label}</strong>
+                          <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{item.desc}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             <button
               type="button"

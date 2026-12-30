@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Loader2, Plus, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Download, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
 import { getCategoryLabel } from '../utils/format.js';
 import { apiUrl } from '../utils/api.js';
 
@@ -16,8 +16,11 @@ export function SourcesModal({
   onAddCustomFeed,
   onRemoveCustomFeed,
   edgeHealth = null,
+  onExportBackup,
+  onImportBackup,
 }) {
   const [tab, setTab] = useState('sources');
+  const fileRef = useRef(null);
   const [health, setHealth] = useState(null);
   const [loadingHealth, setLoadingHealth] = useState(false);
 
@@ -110,6 +113,13 @@ export function SourcesModal({
             onClick={() => setTab('health')}
           >
             Yayın Sağlığı
+          </button>
+          <button
+            type="button"
+            className={`cat-tab ${tab === 'backup' ? 'active' : ''}`}
+            onClick={() => setTab('backup')}
+          >
+            Yedekleme
           </button>
         </div>
 
@@ -381,6 +391,46 @@ export function SourcesModal({
                 <p style={{ color: 'var(--ink-muted)' }}>Durum bilgisi alınamadı.</p>
               )}
             </>
+          )}
+
+          {tab === 'backup' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+                Tüm tercihlerini (kaydedilen haberler, klasörler, takip ve gizlenen kelimeler,
+                özel RSS kaynakları, kapalı kaynaklar, şehir, tema ve yazı tipi) tek bir JSON dosyası
+                olarak yedekleyebilir veya başka bir cihaza (telefon ↔ bilgisayar) aktarabilirsin.
+              </p>
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={onExportBackup}
+                >
+                  <Download size={15} />
+                  Tüm Ayarları Dışa Aktar (JSON)
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <Upload size={15} />
+                  Yedek Dosyası İçe Aktar
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="application/json,.json"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file && onImportBackup) onImportBackup(file);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+            </div>
           )}
         </div>
       </div>

@@ -18,6 +18,7 @@ import { LiveTvModal } from './components/LiveTvModal.jsx';
 import { NewsWallModal } from './components/NewsWallModal.jsx';
 import { AnalyticsModal } from './components/AnalyticsModal.jsx';
 import { MorningModal } from './components/MorningModal.jsx';
+import { LegalModal } from './components/LegalModal.jsx';
 import { SuperLigCard } from './components/SuperLigCard.jsx';
 import { TR_CITIES } from './components/WeatherBadge.jsx';
 import { useSpeechRadio } from './hooks/useSpeechRadio.js';
@@ -32,6 +33,7 @@ import {
 } from './utils/format.js';
 
 const PAGE_STEP = 36;
+const APP_VERSION_CODE = 4;
 
 export default function App() {
   // Persistent user preferences
@@ -43,6 +45,7 @@ export default function App() {
   const [disabledSources, setDisabledSources] = useLocalStorage('nabiz_disabled_sources', []);
   const [customFeeds, setCustomFeeds] = useLocalStorage('nabiz_custom_feeds', []);
   const [keywords, setKeywords] = useLocalStorage('nabiz_keywords', []);
+  const [mutedKeywords, setMutedKeywords] = useLocalStorage('nabiz_muted_keywords', []);
   const [notificationsEnabled, setNotificationsEnabled] = useLocalStorage('nabiz_notif', false);
   const [weatherCity, setWeatherCity] = useLocalStorage('nabiz_weather_city', 'istanbul');
   const [soundEnabled, setSoundEnabled] = useLocalStorage('nabiz_sound', false);
@@ -94,6 +97,8 @@ export default function App() {
   const [wallModalOpen, setWallModalOpen] = useState(false);
   const [analyticsModalOpen, setAnalyticsModalOpen] = useState(false);
   const [morningModalOpen, setMorningModalOpen] = useState(false);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [apkUpdate, setApkUpdate] = useState(null);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [toast, setToast] = useState('');
@@ -417,6 +422,19 @@ export default function App() {
     [notificationsEnabled, keywords]
   );
 
+  // Check for newer Android APK release inside the native app
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    fetch(apiUrl('/api/version'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && Number(d.versionCode) > APP_VERSION_CODE) {
+          setApkUpdate(d);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   // Check existing Web Push subscription on load
   useEffect(() => {
     if (isNativeApp() || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -491,25 +509,38 @@ export default function App() {
     showToast('En yeni haberler yüklendi.');
   }, [fetchOverview, fetchCategoryFeed, showToast]);
 
+  const isMutedByUser = useCallback(
+    (article) => {
+      if (!mutedKeywords.length || !article) return false;
+      const hay = normalizeTr(`${article.title || ''} ${article.summary || ''}`);
+      return mutedKeywords.some((mk) => {
+        const n = normalizeTr(mk);
+        return n && hay.includes(n);
+      });
+    },
+    [mutedKeywords]
+  );
+
   // Combined overview + custom items for counts, ticker, spotlights + noise metadata
   const noiseStats = useMemo(() => {
     let hidden = 0;
     const raw = [...overviewItems, ...customItems].filter((a) => !disabledSet.has(a.source));
     for (const a of raw) {
-      if (analyzeNoise(a).isNoise) hidden += 1;
+      if (analyzeNoise(a).isNoise || isMutedByUser(a)) hidden += 1;
     }
     return { hidden };
-  }, [overviewItems, customItems, disabledSet]);
+  }, [overviewItems, customItems, disabledSet, isMutedByUser]);
 
   const mergedOverview = useMemo(() => {
     const active = [...overviewItems, ...customItems].filter((a) => {
       if (disabledSet.has(a.source)) return false;
+      if (isMutedByUser(a)) return false;
       if (hideNoise && analyzeNoise(a).isNoise) return false;
       return true;
     });
     active.sort((a, b) => b.publishedAt - a.publishedAt);
     return active;
-  }, [overviewItems, customItems, disabledSet, hideNoise]);
+  }, [overviewItems, customItems, disabledSet, hideNoise, isMutedByUser]);
 
   const watchMatches = useMemo(() => {
     if (!keywords.length) return [];
@@ -616,6 +647,7 @@ export default function App() {
     // Apply client-side source disable/selection, unread, and search on local tabs
     let list = base.filter((a) => {
       if (activeCategory !== 'kaydedilenler' && disabledSet.has(a.source)) return false;
+      if (activeCategory !== 'kaydedilenler' && isMutedByUser(a)) return false;
       if (activeCategory !== 'kaydedilenler' && hideNoise && analyzeNoise(a).isNoise) return false;
       if (selectedSources.length > 0) {
         const matchesSrc =
@@ -664,6 +696,7 @@ export default function App() {
     feedItems,
     customItems,
     disabledSet,
+    isMutedByUser,
     hideNoise,
     selectedSources,
     unreadOnly,
@@ -795,6 +828,7 @@ export default function App() {
         else if (wallModalOpen) setWallModalOpen(false);
         else if (analyticsModalOpen) setAnalyticsModalOpen(false);
         else if (morningModalOpen) setMorningModalOpen(false);
+        else if (legalModalOpen) setLegalModalOpen(false);
         else if (sourcesModalOpen) setSourcesModalOpen(false);
         else if (keywordsModalOpen) setKeywordsModalOpen(false);
         return;
@@ -826,6 +860,7 @@ export default function App() {
     wallModalOpen,
     analyticsModalOpen,
     morningModalOpen,
+    legalModalOpen,
     filteredArticles,
     handleManualRefresh,
     openArticle,
@@ -936,6 +971,56 @@ export default function App() {
     }
   };
 
+  const exportFullBackup = () => {
+    const payload = {
+      app: 'NABIZ',
+      exportedAt: new Date().toISOString(),
+      theme,
+      viewMode,
+      refreshInterval,
+      weatherCity,
+      readerFont,
+      hideNoise,
+      bookmarks,
+      bookmarkTags,
+      disabledSources,
+      customFeeds,
+      keywords,
+      mutedKeywords,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nabiz-tam-yedek-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Tüm ayarlar ve kayıtlar yedeklendi.');
+  };
+
+  const importFullBackup = async (file) => {
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      if (!data || data.app !== 'NABIZ') throw new Error('Geçersiz NABIZ yedek dosyası.');
+      if (['light', 'dark', 'oled'].includes(data.theme)) setTheme(data.theme);
+      if (['manset', 'grid', 'list'].includes(data.viewMode)) setViewMode(data.viewMode);
+      if (typeof data.refreshInterval === 'number') setRefreshInterval(data.refreshInterval);
+      if (typeof data.weatherCity === 'string') setWeatherCity(data.weatherCity);
+      if (['serif', 'sans'].includes(data.readerFont)) setReaderFont(data.readerFont);
+      if (typeof data.hideNoise === 'boolean') setHideNoise(data.hideNoise);
+      if (Array.isArray(data.bookmarks)) setBookmarks(data.bookmarks);
+      if (data.bookmarkTags && typeof data.bookmarkTags === 'object') setBookmarkTags(data.bookmarkTags);
+      if (Array.isArray(data.disabledSources)) setDisabledSources(data.disabledSources);
+      if (Array.isArray(data.customFeeds)) setCustomFeeds(data.customFeeds);
+      if (Array.isArray(data.keywords)) setKeywords(data.keywords);
+      if (Array.isArray(data.mutedKeywords)) setMutedKeywords(data.mutedKeywords);
+      showToast('Yedek başarıyla geri yüklendi!');
+    } catch (err) {
+      showToast(err?.message || 'Yedek dosyası okunamadı.');
+    }
+  };
+
   const exportBookmarks = () => {
     const blob = new Blob([JSON.stringify(bookmarks, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1014,7 +1099,41 @@ export default function App() {
         onOpenWall={() => setWallModalOpen(true)}
         onOpenAnalytics={() => setAnalyticsModalOpen(true)}
         onOpenMorning={() => setMorningModalOpen(true)}
+        onOpenLegal={() => setLegalModalOpen(true)}
       />
+
+      {apkUpdate && (
+        <div
+          style={{
+            background: 'var(--accent-crimson)',
+            color: '#fff',
+            fontSize: 12.5,
+            padding: '7px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span><strong>Yeni sürüm mevcut:</strong> NABIZ v{apkUpdate.androidVersion}</span>
+          <a
+            href={apkUpdate.apkUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              background: '#fff',
+              color: '#c81e1e',
+              padding: '2px 10px',
+              borderRadius: 999,
+              fontWeight: 700,
+              fontSize: 12,
+            }}
+          >
+            Güncelle
+          </a>
+        </div>
+      )}
 
       <BreakingTicker items={breakingTickerItems} onSelectArticle={openArticle} />
       <EarthquakeStrip data={earthquakes} onOpenModal={() => setQuakeModalOpen(true)} />
@@ -1065,7 +1184,41 @@ export default function App() {
         onOpenWall={() => setWallModalOpen(true)}
         onOpenAnalytics={() => setAnalyticsModalOpen(true)}
         onOpenMorning={() => setMorningModalOpen(true)}
+        onOpenLegal={() => setLegalModalOpen(true)}
       />
+
+      {apkUpdate && (
+        <div
+          style={{
+            background: 'var(--accent-crimson)',
+            color: '#fff',
+            fontSize: 12.5,
+            padding: '7px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span><strong>Yeni sürüm mevcut:</strong> NABIZ v{apkUpdate.androidVersion}</span>
+          <a
+            href={apkUpdate.apkUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              background: '#fff',
+              color: '#c81e1e',
+              padding: '2px 10px',
+              borderRadius: 999,
+              fontWeight: 700,
+              fontSize: 12,
+            }}
+          >
+            Güncelle
+          </a>
+        </div>
+      )}
 
       {pendingNewCount > 0 && (
         <div className="new-pill-wrap">
@@ -1339,9 +1492,24 @@ export default function App() {
                 }}
               >
                 <Download size={13} />
-                Android APK İndir (v1.0.2)
+                Android APK İndir (v1.0.3)
               </a>
             )}
+            <button
+              type="button"
+              onClick={() => setLegalModalOpen(true)}
+              style={{ background: 'none', border: 0, padding: 0, color: 'var(--ink-secondary)', textDecoration: 'underline', fontSize: 12.5 }}
+            >
+              Künye & Gizlilik
+            </button>
+            <a
+              href="https://github.com/h716043/nabiz-haber/issues/new"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--ink-secondary)', textDecoration: 'underline', fontSize: 12.5 }}
+            >
+              Hata Bildir
+            </a>
           </div>
           <div className="shortcuts-hint">
             <span><kbd className="kbd">/</kbd> Ara</span>
@@ -1398,6 +1566,8 @@ export default function App() {
           showToast('Özel kaynak kaldırıldı.');
         }}
         edgeHealth={edgeHealth}
+        onExportBackup={exportFullBackup}
+        onImportBackup={importFullBackup}
       />
 
       <KeywordsModal
@@ -1411,6 +1581,14 @@ export default function App() {
           showToast(`"${kw}" takibe alındı.`);
         }}
         onRemoveKeyword={(kw) => setKeywords((prev) => prev.filter((k) => k !== kw))}
+        mutedKeywords={mutedKeywords}
+        onAddMutedKeyword={(mk) => {
+          setMutedKeywords((prev) =>
+            prev.some((k) => normalizeTr(k) === normalizeTr(mk)) ? prev : [...prev, mk]
+          );
+          showToast(`"${mk}" gizlenenlere eklendi.`);
+        }}
+        onRemoveMutedKeyword={(mk) => setMutedKeywords((prev) => prev.filter((k) => k !== mk))}
         notificationsEnabled={notificationsEnabled}
         onToggleNotifications={handleToggleNotifications}
         pushSubscribed={pushSubscribed}
@@ -1495,6 +1673,12 @@ export default function App() {
         onClose={() => setMorningModalOpen(false)}
         cityId={weatherCity}
         cityName={activeCityObj.name}
+      />
+
+      <LegalModal
+        open={legalModalOpen}
+        onClose={() => setLegalModalOpen(false)}
+        totalFeeds={totalFeeds || meta.totalFeeds || 59}
       />
 
       <RadioPlayer radio={radio} />

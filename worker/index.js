@@ -727,6 +727,19 @@ export default {
         return jsonResponse(data, { cacheSeconds: 1800 });
       }
 
+      if (pathname === '/api/version' && request.method === 'GET') {
+        return jsonResponse(
+          {
+            androidVersion: '1.0.3',
+            versionCode: 4,
+            apkUrl: 'https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk',
+            releaseUrl: 'https://github.com/h716043/nabiz-haber/releases/latest',
+            notes: 'Araçlar menüsü sadeleştirmesi, gizlenen kelimeler, tam yedekleme, 59 kaynak ve release imzalı APK.',
+          },
+          { cacheSeconds: 300 }
+        );
+      }
+
       if (pathname === '/api/summarize' && request.method === 'POST') {
         const body = await request.json().catch(() => ({}));
         const title = String(body.title || '').slice(0, 300);
@@ -734,12 +747,16 @@ export default {
         if (!title && !text) {
           return jsonResponse({ error: 'Özetlenecek metin bulunamadı.' }, { status: 400 });
         }
-        const sumKey = `aisum-v1-${encodeURIComponent(title).slice(0, 120)}`;
+        const sumKey = `aisum-v2-${encodeURIComponent(title).slice(0, 110)}`;
         const cached = await readCache(sumKey);
         if (cached) return jsonResponse(cached, { cacheSeconds: 86400 });
 
         if (env?.AI) {
-          const models = ['@cf/meta/llama-3.1-8b-instruct-fast', '@cf/meta/llama-3.2-3b-instruct', '@cf/meta/llama-3.1-8b-instruct'];
+          const models = [
+            '@cf/meta/llama-3.1-8b-instruct',
+            '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+            '@cf/meta/llama-3.2-3b-instruct',
+          ];
           for (const model of models) {
             try {
               const aiRes = await env.AI.run(model, {
@@ -747,7 +764,7 @@ export default {
                   {
                     role: 'system',
                     content:
-                      'Sen tarafsız ve öz bir Türkçe haber editörüsün. Sadece geçerli JSON döndür: {"bullets":["...","...","..."],"whyItMatters":"...","tone":"Bilgilendirici | Yorum / Analiz | Sansasyonel | Resmi Açıklama"}. Başka açıklama yazma. Uydurma bilgi ekleme.',
+                      'Sen tarafsız Türkçe haber editörüsün. Sadece 3 kısa madde ve 1 cümle "Neden önemli?" yaz. Format: {"bullets":["madde 1","madde 2","madde 3"],"whyItMatters":"...","tone":"Bilgilendirici"}. Uydurma bilgi ekleme.',
                   },
                   {
                     role: 'user',
@@ -756,23 +773,47 @@ export default {
                 ],
                 max_tokens: 380,
               });
-              const raw = String(aiRes?.response || '').trim();
-              const jsonMatch = raw.match(/\{[\s\S]*\}/);
-              if (jsonMatch) {
-                const parsed = JSON.parse(jsonMatch[0]);
-                if (Array.isArray(parsed.bullets) && parsed.bullets.length > 0) {
-                  const payload = {
-                    bullets: parsed.bullets.slice(0, 3).map((b) => String(b).trim()),
-                    whyItMatters: String(parsed.whyItMatters || '').trim(),
-                    tone: String(parsed.tone || 'Bilgilendirici').trim(),
-                    provider: 'Cloudflare Workers AI',
-                  };
-                  writeCache(ctx, sumKey, payload, 86400);
-                  return jsonResponse(payload, { cacheSeconds: 86400 });
+              let parsed = null;
+              const rawVal = aiRes?.response ?? aiRes?.result?.response ?? '';
+              if (rawVal && typeof rawVal === 'object' && Array.isArray(rawVal.bullets)) {
+                parsed = rawVal;
+              } else {
+                const rawStr = String(rawVal || '').replace(/```json|```/gi, '').trim();
+                const jsonMatch = rawStr.match(/\{[\s\S]*\}/);
+                if (jsonMatch) {
+                  try {
+                    parsed = JSON.parse(jsonMatch[0]);
+                  } catch {
+                    parsed = null;
+                  }
+                }
+                if (!parsed && rawStr.length > 20) {
+                  const lines = rawStr
+                    .split('\n')
+                    .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+                    .filter((l) => l.length >= 18);
+                  if (lines.length >= 2) {
+                    parsed = {
+                      bullets: lines.slice(0, 3),
+                      whyItMatters: lines[3] || '',
+                      tone: 'Bilgilendirici',
+                    };
+                  }
                 }
               }
+              if (parsed && Array.isArray(parsed.bullets) && parsed.bullets.length > 0) {
+                const payload = {
+                  bullets: parsed.bullets.slice(0, 3).map((b) => String(b).trim()).filter(Boolean),
+                  whyItMatters: String(parsed.whyItMatters || '').trim(),
+                  tone: String(parsed.tone || 'Bilgilendirici').trim(),
+                  provider: 'Cloudflare Workers AI',
+                  model,
+                };
+                writeCache(ctx, sumKey, payload, 86400);
+                return jsonResponse(payload, { cacheSeconds: 86400 });
+              }
             } catch (err) {
-              logEvent('error', 'ai_summarize_fallback', { model, message: err?.message });
+              logEvent('error', 'ai_summarize_err', { model, message: err?.message });
             }
           }
         }

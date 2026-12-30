@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Plus, X } from 'lucide-react';
+import { Bell, EyeOff, Plus, X } from 'lucide-react';
 
 const PRESETS = [
   'deprem',
@@ -19,19 +19,26 @@ const PRESETS = [
   'izmir',
 ];
 
+const MUTE_PRESETS = ['burç', 'rüya tabiri', 'masterchef', 'survivor', 'magazin', 'resmi ilan'];
+
 export function KeywordsModal({
   open,
   onClose,
   keywords = [],
   onAddKeyword,
   onRemoveKeyword,
+  mutedKeywords = [],
+  onAddMutedKeyword,
+  onRemoveMutedKeyword,
   notificationsEnabled,
   onToggleNotifications,
   pushSubscribed = false,
   pushBusy = false,
   onTogglePush,
 }) {
+  const [tab, setTab] = useState('watch');
   const [input, setInput] = useState('');
+  const [muteInput, setMuteInput] = useState('');
 
   if (!open) return null;
 
@@ -60,11 +67,108 @@ export function KeywordsModal({
           </button>
         </div>
 
+        <div className="modal-tabs">
+          <button
+            type="button"
+            className={`cat-tab ${tab === 'watch' ? 'active' : ''}`}
+            onClick={() => setTab('watch')}
+          >
+            Takip Edilenler ({keywords.length})
+          </button>
+          <button
+            type="button"
+            className={`cat-tab ${tab === 'mute' ? 'active' : ''}`}
+            onClick={() => setTab('mute')}
+          >
+            <EyeOff size={13} />
+            Gizlenenler ({mutedKeywords.length})
+          </button>
+        </div>
+
         <div className="modal-body">
-          <p style={{ marginTop: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-            İlgilendiğin konu, kurum, takım veya şehirleri ekle. Eşleşen haberler akışta amber
-            etiketle öne çıkar ve <strong>Takiptekiler</strong> sekmesinde toplanır.
-          </p>
+          {tab === 'mute' ? (
+            <>
+              <p style={{ marginTop: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                Görmek istemediğin kelime veya konuları ekle. Başlığında veya özetinde bu kelimeler
+                geçen haberler akışta otomatik gizlenir.
+              </p>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = muteInput.trim();
+                  if (!clean) return;
+                  onAddMutedKeyword?.(clean);
+                  setMuteInput('');
+                }}
+                className="form-row"
+              >
+                <input
+                  type="text"
+                  className="text-input"
+                  placeholder="Örn: masterchef, magazin, burç…"
+                  value={muteInput}
+                  onChange={(e) => setMuteInput(e.target.value)}
+                />
+                <button type="submit" className="btn-primary" style={{ height: 38 }}>
+                  <Plus size={15} />
+                  Gizle
+                </button>
+              </form>
+
+              {mutedKeywords.length > 0 && (
+                <div className="chip-list" style={{ marginTop: 12 }}>
+                  {mutedKeywords.map((mk) => (
+                    <span
+                      key={mk}
+                      className="kw-chip"
+                      style={{
+                        background: 'var(--down-soft)',
+                        borderColor: 'var(--accent-crimson-border)',
+                        color: 'var(--down)',
+                      }}
+                    >
+                      {mk}
+                      <button
+                        type="button"
+                        onClick={() => onRemoveMutedKeyword?.(mk)}
+                        aria-label={`${mk} gizleme kuralını kaldır`}
+                        style={{ background: 'none', border: 0, padding: 0, display: 'inline-flex', color: 'inherit' }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ marginTop: 18 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-muted)' }}>
+                  Hızlı Gizleme Önerileri
+                </div>
+                <div className="chip-list">
+                  {MUTE_PRESETS.filter(
+                    (p) => !mutedKeywords.some((k) => k.toLocaleLowerCase('tr-TR') === p)
+                  ).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      className="kw-preset"
+                      onClick={() => onAddMutedKeyword?.(p)}
+                    >
+                      <Plus size={11} />
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <p style={{ marginTop: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                İlgilendiğin konu, kurum, takım veya şehirleri ekle. Eşleşen haberler akışta amber
+                etiketle öne çıkar ve <strong>Takiptekiler</strong> sekmesinde toplanır.
+              </p>
 
           <form onSubmit={handleSubmit} className="form-row">
             <input
@@ -183,6 +287,8 @@ export function KeywordsModal({
                 {pushBusy ? '…' : pushSubscribed ? 'Abone' : 'Abone Ol'}
               </button>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>
