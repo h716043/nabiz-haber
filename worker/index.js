@@ -832,7 +832,11 @@ export default {
           readKvJson(env, 'batch-v1-flash'),
           readKvJson(env, 'batch-v1-world-biz'),
         ]);
-        const raw = [...(b0?.items || []), ...(b1?.items || [])];
+        let raw = [...(b0?.items || []), ...(b1?.items || [])];
+        if (raw.length === 0) {
+          const flash = await loadBatch('flash', ctx, env);
+          raw = flash.items || [];
+        }
         const data = extractLiveAlerts(raw);
         if (raw.length > 0) writeCache(ctx, key, data, 120);
         return jsonResponse(data, { cacheSeconds: 120 });
@@ -855,28 +859,40 @@ export default {
       }
 
       if (pathname === '/api/widget' && request.method === 'GET') {
+        const cachedWidget = await readCache('widget-v1');
+        if (cachedWidget) return jsonResponse(cachedWidget, { cacheSeconds: 60 });
         const [b0, extras] = await Promise.all([
           readKvJson(env, 'batch-v1-flash'),
           readKvJson(env, 'extras-v1'),
         ]);
-        const sorted = [...(b0?.items || [])].sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+        let flashItems = b0?.items || [];
+        let mItems = extras?.markets?.items || [];
+        let quake = extras?.earthquakes?.items?.[0] || null;
+        if (flashItems.length === 0 || mItems.length === 0) {
+          const [liveFlash, liveMarkets, liveQuakes] = await Promise.all([
+            flashItems.length === 0 ? loadBatch('flash', ctx, env).catch(() => null) : Promise.resolve(null),
+            mItems.length === 0 ? loadMarkets(ctx).catch(() => null) : Promise.resolve(null),
+            !quake ? fetchTurkeyEarthquakes().catch(() => null) : Promise.resolve(null),
+          ]);
+          if (liveFlash?.items?.length) flashItems = liveFlash.items;
+          if (liveMarkets?.items?.length) mItems = liveMarkets.items;
+          if (liveQuakes?.items?.[0]) quake = liveQuakes.items[0];
+        }
+        const sorted = [...flashItems].sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
         const top = sorted[0] || null;
-        const mItems = extras?.markets?.items || [];
         const usd = mItems.find((i) => i.id === 'USD');
         const gold = mItems.find((i) => i.id === 'GAU');
-        const quake = extras?.earthquakes?.items?.[0] || null;
-        return jsonResponse(
-          {
-            headline: top?.title || 'NABIZ canlı haber akışı hazır',
-            source: top?.source || 'NABIZ',
-            link: top?.link || 'https://haber.yildizhanpos.com',
-            usd: usd ? `${usd.price.toFixed(2)} ₺` : '—',
-            gold: gold ? `${Math.round(gold.price).toLocaleString('tr-TR')} ₺` : '—',
-            quake: quake ? `M${quake.magnitude.toFixed(1)} ${quake.location}` : '',
-            updatedAt: extras?.updatedAt || b0?.fetchedAt || new Date().toISOString(),
-          },
-          { cacheSeconds: 60 }
-        );
+        const payload = {
+          headline: top?.title || 'NABIZ canlı haber akışı hazır',
+          source: top?.source || 'NABIZ',
+          link: top?.link || 'https://haber.yildizhanpos.com',
+          usd: usd ? `${usd.price.toFixed(2)} ₺` : '—',
+          gold: gold ? `${Math.round(gold.price).toLocaleString('tr-TR')} ₺` : '—',
+          quake: quake ? `M${quake.magnitude.toFixed(1)} ${quake.location}` : '',
+          updatedAt: extras?.updatedAt || b0?.fetchedAt || new Date().toISOString(),
+        };
+        if (top || mItems.length > 0) writeCache(ctx, 'widget-v1', payload, 60);
+        return jsonResponse(payload, { cacheSeconds: 60 });
       }
 
       if (pathname === '/api/archive' && request.method === 'GET') {
