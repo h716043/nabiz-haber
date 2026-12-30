@@ -7,6 +7,12 @@
     "cleartext": false
   },
   "android": {
-    "backgroundColor": "#F6F4EE"
+    "backgroundColor": "#111317"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "style": "DARK"
+    }
   }
 }

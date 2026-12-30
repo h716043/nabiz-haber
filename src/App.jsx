@@ -1339,7 +1339,7 @@ export default function App() {
                 }}
               >
                 <Download size={13} />
-                Android APK İndir (v1.0.1)
+                Android APK İndir (v1.0.2)
               </a>
             )}
           </div>
