@@ -739,38 +739,41 @@ export default {
         if (cached) return jsonResponse(cached, { cacheSeconds: 86400 });
 
         if (env?.AI) {
-          try {
-            const aiRes = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-              messages: [
-                {
-                  role: 'system',
-                  content:
-                    'Sen tarafsız ve öz bir Türkçe haber editörüsün. Sadece geçerli JSON döndür: {"bullets":["...","...","..."],"whyItMatters":"...","tone":"Bilgilendirici | Yorum / Analiz | Sansasyonel | Resmi Açıklama"}. Başka açıklama yazma. Uydurma bilgi ekleme.',
-                },
-                {
-                  role: 'user',
-                  content: `Başlık: ${title}\n\nMetin: ${text}`,
-                },
-              ],
-              max_tokens: 380,
-            });
-            const raw = String(aiRes?.response || '').trim();
-            const jsonMatch = raw.match(/\{[\s\S]*\}/);
-            if (jsonMatch) {
-              const parsed = JSON.parse(jsonMatch[0]);
-              if (Array.isArray(parsed.bullets) && parsed.bullets.length > 0) {
-                const payload = {
-                  bullets: parsed.bullets.slice(0, 3).map((b) => String(b).trim()),
-                  whyItMatters: String(parsed.whyItMatters || '').trim(),
-                  tone: String(parsed.tone || 'Bilgilendirici').trim(),
-                  provider: 'Cloudflare Workers AI',
-                };
-                writeCache(ctx, sumKey, payload, 86400);
-                return jsonResponse(payload, { cacheSeconds: 86400 });
+          const models = ['@cf/meta/llama-3.1-8b-instruct-fast', '@cf/meta/llama-3.2-3b-instruct', '@cf/meta/llama-3.1-8b-instruct'];
+          for (const model of models) {
+            try {
+              const aiRes = await env.AI.run(model, {
+                messages: [
+                  {
+                    role: 'system',
+                    content:
+                      'Sen tarafsız ve öz bir Türkçe haber editörüsün. Sadece geçerli JSON döndür: {"bullets":["...","...","..."],"whyItMatters":"...","tone":"Bilgilendirici | Yorum / Analiz | Sansasyonel | Resmi Açıklama"}. Başka açıklama yazma. Uydurma bilgi ekleme.',
+                  },
+                  {
+                    role: 'user',
+                    content: `Başlık: ${title}\n\nMetin: ${text}`,
+                  },
+                ],
+                max_tokens: 380,
+              });
+              const raw = String(aiRes?.response || '').trim();
+              const jsonMatch = raw.match(/\{[\s\S]*\}/);
+              if (jsonMatch) {
+                const parsed = JSON.parse(jsonMatch[0]);
+                if (Array.isArray(parsed.bullets) && parsed.bullets.length > 0) {
+                  const payload = {
+                    bullets: parsed.bullets.slice(0, 3).map((b) => String(b).trim()),
+                    whyItMatters: String(parsed.whyItMatters || '').trim(),
+                    tone: String(parsed.tone || 'Bilgilendirici').trim(),
+                    provider: 'Cloudflare Workers AI',
+                  };
+                  writeCache(ctx, sumKey, payload, 86400);
+                  return jsonResponse(payload, { cacheSeconds: 86400 });
+                }
               }
+            } catch (err) {
+              logEvent('error', 'ai_summarize_fallback', { model, message: err?.message });
             }
-          } catch (err) {
-            logEvent('error', 'ai_summarize_fallback', { message: err?.message });
           }
         }
         const fallback = extractiveSummary(title, text);

@@ -93,6 +93,35 @@ export async function fetchSuperLig() {
     });
   }
 
+  if (standings.length === 0) {
+    try {
+      const seasonYear = new Date().getMonth() >= 6 ? new Date().getFullYear() : new Date().getFullYear() - 1;
+      const season = `${seasonYear}-${seasonYear + 1}`;
+      const tsdbRes = await safeEdgeFetch(
+        `https://www.thesportsdb.com/api/v1/json/123/lookuptable.php?l=4339&s=${season}`,
+        { timeoutMs: 6000, maxBytes: 256 * 1024 }
+      );
+      if (tsdbRes.ok) {
+        const table = JSON.parse(tsdbRes.text)?.table || [];
+        standings = table
+          .map((row) => ({
+            rank: Number(row.intRank) || 0,
+            team: trTeam(row.strTeam || ''),
+            logo: row.strBadge || '',
+            played: Number(row.intPlayed) || 0,
+            won: Number(row.intWin) || 0,
+            drawn: Number(row.intDraw) || 0,
+            lost: Number(row.intLoss) || 0,
+            diff: Number(row.intGoalDifference) > 0 ? `+${row.intGoalDifference}` : String(row.intGoalDifference || '0'),
+            points: Number(row.intPoints) || 0,
+          }))
+          .sort((a, b) => a.rank - b.rank || b.points - a.points);
+      }
+    } catch {
+      // ignore gracefully
+    }
+  }
+
   return {
     league: 'Süper Lig',
     standings,
