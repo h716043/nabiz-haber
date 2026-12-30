@@ -177,6 +177,7 @@ a {
   color: #f3f4f6;
   font-size: 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 [data-theme='dark'] .utility-bar,
@@ -2780,6 +2781,9 @@ mark.hl {
 }
 
 @media (max-width: 640px) {
+  .utility-clock {
+    display: none;
+  }
   .radio-bar {
     bottom: calc(66px + env(safe-area-inset-bottom));
   }
