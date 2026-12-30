@@ -1321,8 +1321,27 @@ export default function App() {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <div>
-            <strong style={{ color: 'var(--ink-strong)' }}>NABIZ</strong> — Açık RSS kaynaklarından anlık derlenen bağımsız haber takip arayüzü. Tüm haberler orijinal yayıncılarına aittir.
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <span>
+              <strong style={{ color: 'var(--ink-strong)' }}>NABIZ</strong> — Açık RSS kaynaklarından anlık derlenen bağımsız haber takip arayüzü. Tüm haberler orijinal yayıncılarına aittir.
+            </span>
+            {!isNativeApp() && (
+              <a
+                href="https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  color: 'var(--accent-crimson)',
+                  fontWeight: 700,
+                }}
+              >
+                <Download size={13} />
+                Android APK İndir (v1.0.0)
+              </a>
+            )}
           </div>
           <div className="shortcuts-hint">
             <span><kbd className="kbd">/</kbd> Ara</span>

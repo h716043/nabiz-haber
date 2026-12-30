@@ -4,6 +4,7 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  Download,
   EyeOff,
   Filter,
   LayoutGrid,
@@ -14,6 +15,9 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import { isNativeApp } from '../utils/api.js';
+
+const APK_URL = 'https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk';
 
 const BASE_CATEGORIES = [
   { id: 'tumu', label: 'Tümü' },
@@ -304,6 +308,25 @@ export function NavAndFilters({
               <button type="button" className="trend-pill show-xs-only" onClick={onOpenMorning}>
                 Sabah
               </button>
+            )}
+            {!isNativeApp() && (
+              <a
+                href={APK_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="trend-pill show-xs-only"
+                style={{
+                  alignItems: 'center',
+                  gap: 4,
+                  background: 'var(--accent-crimson)',
+                  borderColor: 'var(--accent-crimson)',
+                  color: '#fff',
+                  fontWeight: 700,
+                }}
+              >
+                <Download size={11} />
+                <span>APK İndir</span>
+              </a>
             )}
             {trendingTopics.length > 0 && <span className="trending-label">Gündem:</span>}
             {trendingTopics.map((t) => (

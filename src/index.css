@@ -221,6 +221,16 @@ a {
   background: rgba(255, 255, 255, 0.18);
 }
 
+.apk-pill {
+  background: #c81e1e;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.apk-pill:hover {
+  background: #a61616;
+}
+
 .pulse-dot {
   width: 7px;
   height: 7px;

@@ -5,6 +5,7 @@ import {
   Bell,
   Bookmark,
   Contrast,
+  Download,
   Flame,
   Headphones,
   Monitor,
@@ -20,6 +21,9 @@ import {
   X,
 } from 'lucide-react';
 import { WeatherBadge } from './WeatherBadge.jsx';
+import { isNativeApp } from '../utils/api.js';
+
+const APK_URL = 'https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk';
 import {
   formatLiveClock,
   formatMastheadDate,
@@ -100,7 +104,19 @@ export function Masthead({
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <WeatherBadge cityId={weatherCity} onCityChange={onWeatherCityChange} />
-            <span className="utility-note hide-xs">
+            {!isNativeApp() && (
+              <a
+                href={APK_URL}
+                className="live-pill apk-pill hide-xs"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="NABIZ Android APK dosyasını indir (4,8 MB)"
+              >
+                <Download size={12} />
+                <span>Android APK</span>
+              </a>
+            )}
+            <span className="utility-note hide-md">
               Bağımsız çok kaynaklı anlık haber akışı
             </span>
           </div>
