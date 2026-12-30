@@ -636,6 +636,75 @@ export const BUILTIN_FEEDS = [
   },
 ];
 
+export const INTL_FEEDS = [
+  {
+    id: 'bbc-world-en',
+    source: 'BBC World',
+    short: 'BBC',
+    url: 'https://feeds.bbci.co.uk/news/world/rss.xml',
+    siteUrl: 'https://www.bbc.com/news/world',
+    category: 'dunya',
+    group: 'uluslararasi',
+    color: '#991B1B',
+    lang: 'en',
+  },
+  {
+    id: 'guardian-world-en',
+    source: 'The Guardian',
+    short: 'GRD',
+    url: 'https://www.theguardian.com/world/rss',
+    siteUrl: 'https://www.theguardian.com/world',
+    category: 'dunya',
+    group: 'uluslararasi',
+    color: '#052962',
+    lang: 'en',
+  },
+  {
+    id: 'aljazeera-en',
+    source: 'Al Jazeera',
+    short: 'AJE',
+    url: 'https://www.aljazeera.com/xml/rss/all.xml',
+    siteUrl: 'https://www.aljazeera.com',
+    category: 'dunya',
+    group: 'uluslararasi',
+    color: '#B45309',
+    lang: 'en',
+  },
+  {
+    id: 'npr-world-en',
+    source: 'NPR World',
+    short: 'NPR',
+    url: 'https://feeds.npr.org/1004/rss.xml',
+    siteUrl: 'https://www.npr.org/sections/world/',
+    category: 'dunya',
+    group: 'uluslararasi',
+    color: '#1D4ED8',
+    lang: 'en',
+  },
+  {
+    id: 'dw-world-en',
+    source: 'DW World',
+    short: 'DW',
+    url: 'https://rss.dw.com/xml/rss-en-world',
+    siteUrl: 'https://www.dw.com/en/top-stories/world/s-1429',
+    category: 'dunya',
+    group: 'uluslararasi',
+    color: '#0E7490',
+    lang: 'en',
+  },
+  {
+    id: 'france24-en',
+    source: 'France 24',
+    short: 'F24',
+    url: 'https://www.france24.com/en/rss',
+    siteUrl: 'https://www.france24.com/en/',
+    category: 'dunya',
+    group: 'uluslararasi',
+    color: '#0284C7',
+    lang: 'en',
+  },
+];
+
 export const UNIQUE_SOURCES = Array.from(
   BUILTIN_FEEDS.reduce((map, feed) => {
     if (!map.has(feed.source)) {

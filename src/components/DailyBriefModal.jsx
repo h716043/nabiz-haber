@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
-import { Copy, Flame, Headphones, Layers, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Copy, Flame, Headphones, Layers, Loader2, Sparkles, X } from 'lucide-react';
+import { apiUrl } from '../utils/api.js';
 import { formatRelativeTime, getCategoryLabel } from '../utils/format.js';
 
 export function DailyBriefModal({
@@ -10,8 +11,10 @@ export function DailyBriefModal({
   totalFeeds,
   onOpenArticle,
   onListenBrief,
+  onListenScript,
   onToast,
 }) {
+  const [aiBusy, setAiBusy] = useState(false);
   const brief = useMemo(() => {
     const topClusters = [...articles]
       .sort((a, b) => (b.clusterSize || 1) - (a.clusterSize || 1) || b.publishedAt - a.publishedAt)
@@ -50,6 +53,30 @@ export function DailyBriefModal({
       onToast?.('Günün özeti kopyalandı.');
     } catch {
       onToast?.('Kopyalama başarısız.');
+    }
+  };
+
+  const handleAiBulletin = async () => {
+    setAiBusy(true);
+    try {
+      const res = await fetch(apiUrl('/api/ai-brief'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: brief.topClusters.slice(0, 6).map((c) => ({ title: c.title, source: c.source })),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.script) {
+        onListenScript?.(data.script, `AI Gündem Bülteni (${data.provider || 'AI'})`);
+        onClose();
+      } else {
+        onToast?.(data.error || 'Bülten metni oluşturulamadı.');
+      }
+    } catch {
+      onToast?.('Bülten bağlantısında hata oluştu.');
+    } finally {
+      setAiBusy(false);
     }
   };
 
@@ -92,13 +119,23 @@ export function DailyBriefModal({
               type="button"
               className="btn-primary"
               style={{ height: 36, fontSize: 12.5 }}
+              onClick={handleAiBulletin}
+              disabled={aiBusy}
+            >
+              {aiBusy ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />}
+              AI Spiker Bülteni Dinle
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ height: 36, fontSize: 12.5 }}
               onClick={() => {
                 onListenBrief(brief.topClusters);
                 onClose();
               }}
             >
               <Headphones size={15} />
-              Özeti Sesli Dinle
+              Başlıkları Sırayla Dinle
             </button>
             <button
               type="button"

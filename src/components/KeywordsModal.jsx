@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, EyeOff, Plus, X } from 'lucide-react';
+import { Bell, EyeOff, Plus, TrendingUp, Trash2, X } from 'lucide-react';
 
 const PRESETS = [
   'deprem',
@@ -21,6 +21,17 @@ const PRESETS = [
 
 const MUTE_PRESETS = ['burç', 'rüya tabiri', 'masterchef', 'survivor', 'magazin', 'resmi ilan'];
 
+const PRICE_ASSETS = [
+  { id: 'USD', label: 'USD/TRY' },
+  { id: 'EUR', label: 'EUR/TRY' },
+  { id: 'GBP', label: 'GBP/TRY' },
+  { id: 'GAU', label: 'Gram Altın (₺)' },
+  { id: 'CEYREK', label: 'Çeyrek Altın (₺)' },
+  { id: 'XAU', label: 'Ons Altın ($)' },
+  { id: 'BTC', label: 'Bitcoin ($)' },
+  { id: 'ETH', label: 'Ethereum ($)' },
+];
+
 export function KeywordsModal({
   open,
   onClose,
@@ -35,10 +46,15 @@ export function KeywordsModal({
   pushSubscribed = false,
   pushBusy = false,
   onTogglePush,
+  pushPrefs = {},
+  onSavePushPrefs,
 }) {
   const [tab, setTab] = useState('watch');
   const [input, setInput] = useState('');
   const [muteInput, setMuteInput] = useState('');
+  const [alertAsset, setAlertAsset] = useState('USD');
+  const [alertOp, setAlertOp] = useState('above');
+  const [alertTarget, setAlertTarget] = useState('');
 
   if (!open) return null;
 
@@ -83,10 +99,140 @@ export function KeywordsModal({
             <EyeOff size={13} />
             Gizlenenler ({mutedKeywords.length})
           </button>
+          <button
+            type="button"
+            className={`cat-tab ${tab === 'alarms' ? 'active' : ''}`}
+            onClick={() => setTab('alarms')}
+          >
+            <TrendingUp size={13} />
+            Alarmlar ({(pushPrefs?.priceAlerts || []).length})
+          </button>
         </div>
 
         <div className="modal-body">
-          {tab === 'mute' ? (
+          {tab === 'alarms' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                Arka plan push bildirimleri için kanal tercihlerini, gece sessiz saatlerini ve
+                döviz/altın/kripto fiyat hedef alarmlarını belirle.
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-elevated)' }}>
+                {[
+                  ['quakes', 'Deprem Uyarıları (M4.5+)', 'M5.0+ depremler sessiz saatlerde de bildirilir'],
+                  ['flash', 'Flaş / Son Dakika Bildirimi', 'Acil ve takip kelimesi eşleşen haberler'],
+                  ['morningBrief', 'Sabah Özeti (08:00 TSİ)', 'Her sabah öne çıkan 2 manşeti gönderir'],
+                ].map(([key, title, desc]) => {
+                  const checked = key === 'quakes' ? pushPrefs?.quakes !== false : Boolean(pushPrefs?.[key]);
+                  return (
+                    <label key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, cursor: 'pointer' }}>
+                      <span>
+                        <strong style={{ fontSize: 13, color: 'var(--ink-strong)', display: 'block' }}>{title}</strong>
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{desc}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => onSavePushPrefs?.({ ...pushPrefs, [key]: e.target.checked })}
+                      />
+                    </label>
+                  );
+                })}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 8, borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-strong)' }}>Gece Sessiz Saatler (TSİ)</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="time"
+                      className="filter-select"
+                      value={pushPrefs?.quietStart || '23:00'}
+                      onChange={(e) => onSavePushPrefs?.({ ...pushPrefs, quietStart: e.target.value })}
+                    />
+                    <span style={{ color: 'var(--ink-muted)' }}>–</span>
+                    <input
+                      type="time"
+                      className="filter-select"
+                      value={pushPrefs?.quietEnd || '07:30'}
+                      onChange={(e) => onSavePushPrefs?.({ ...pushPrefs, quietEnd: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h4 style={{ margin: '0 0 8px', fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-secondary)' }}>
+                  Fiyat Hedef Alarmı Ekle
+                </h4>
+                <form
+                  className="form-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const num = Number(String(alertTarget).replace(',', '.'));
+                    if (!Number.isFinite(num) || num <= 0) return;
+                    const rule = { id: `${alertAsset}-${alertOp}-${num}`, asset: alertAsset, op: alertOp, target: num };
+                    const cur = pushPrefs?.priceAlerts || [];
+                    if (!cur.some((r) => r.id === rule.id)) {
+                      onSavePushPrefs?.({ ...pushPrefs, priceAlerts: [...cur, rule] });
+                    }
+                    setAlertTarget('');
+                  }}
+                >
+                  <select className="filter-select" style={{ height: 38 }} value={alertAsset} onChange={(e) => setAlertAsset(e.target.value)}>
+                    {PRICE_ASSETS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                  </select>
+                  <select className="filter-select" style={{ height: 38 }} value={alertOp} onChange={(e) => setAlertOp(e.target.value)}>
+                    <option value="above">Üstü (≥)</option>
+                    <option value="below">Altı (≤)</option>
+                  </select>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    className="text-input tabular"
+                    style={{ minWidth: 100 }}
+                    placeholder="Hedef fiyat"
+                    value={alertTarget}
+                    onChange={(e) => setAlertTarget(e.target.value)}
+                  />
+                  <button type="submit" className="btn-primary" style={{ height: 38 }}>
+                    <Plus size={14} /> Ekle
+                  </button>
+                </form>
+
+                {(pushPrefs?.priceAlerts || []).length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {(pushPrefs.priceAlerts || []).map((rule) => (
+                      <div key={rule.id} className="related-item" style={{ padding: '8px 12px' }}>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-strong)' }}>
+                          {PRICE_ASSETS.find((a) => a.id === rule.asset)?.label || rule.asset}{' '}
+                          <span style={{ color: rule.op === 'above' ? 'var(--up)' : 'var(--down)' }}>
+                            {rule.op === 'above' ? '≥' : '≤'} {rule.target}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          className="icon-btn square"
+                          style={{ width: 28, height: 28 }}
+                          onClick={() =>
+                            onSavePushPrefs?.({
+                              ...pushPrefs,
+                              priceAlerts: (pushPrefs.priceAlerts || []).filter((r) => r.id !== rule.id),
+                            })
+                          }
+                          aria-label="Alarmı sil"
+                        >
+                          <Trash2 size={13} color="var(--down)" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                    Henüz fiyat hedef alarmı eklenmedi. {!pushSubscribed && 'Alarmların arka planda gelmesi için Takip sekmesinden push aboneliğini aç.'}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : tab === 'mute' ? (
             <>
               <p style={{ marginTop: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
                 Görmek istemediğin kelime veya konuları ekle. Başlığında veya özetinde bu kelimeler

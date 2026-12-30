@@ -1,9 +1,11 @@
 import * as cheerio from 'cheerio';
 import { buildPushHTTPRequest } from '@pushforge/builder';
-import { BUILTIN_FEEDS, CATEGORIES, SOURCE_GROUPS, UNIQUE_SOURCES } from '../server/feeds.js';
+import { BUILTIN_FEEDS, CATEGORIES, INTL_FEEDS, SOURCE_GROUPS, UNIQUE_SOURCES } from '../server/feeds.js';
 import {
   BATCH_GROUPS,
   buildCounts,
+  extractTrendingTopics,
+  normalizeTr,
   parseFeedXml,
   processRawItems,
 } from '../shared/newsCore.js';
@@ -14,16 +16,25 @@ import { fetchMarketHistory } from '../shared/marketHistory.js';
 import { fetchSuperLig } from '../shared/sports.js';
 import { fetchMorningInfo } from '../shared/morning.js';
 import { analyzeNoise } from '../shared/noiseFilter.js';
+import { extractLiveAlerts } from '../shared/alerts.js';
+import { fetchResmiGazete } from '../shared/official.js';
+import { APK_URL, APP_VERSION, APP_VERSION_CODE, RELEASE_URL } from '../shared/version.js';
 
 const CACHE_TTL_SEC = 60;
 const MARKETS_TTL_SEC = 60;
 const ARTICLE_TTL_SEC = 600;
 const MAX_FEED_BYTES = 2.5 * 1024 * 1024;
 const BATCH_NAMES = Object.keys(BATCH_GROUPS);
+const SYNC_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const AI_MODELS = [
+  '@cf/meta/llama-3.1-8b-instruct',
+  '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  '@cf/meta/llama-3.2-3b-instruct',
+];
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
@@ -58,7 +69,106 @@ function extractiveSummary(title = '', text = '') {
   };
 }
 
-async function sendWebPushBroadcast(env, message) {
+function generateSyncCode() {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  let code = '';
+  for (let i = 0; i < 6; i++) code += SYNC_ALPHABET[bytes[i] % SYNC_ALPHABET.length];
+  return code;
+}
+
+function getIstanbulNow(nowMs = Date.now()) {
+  const d = new Date(nowMs + 3 * 3600_000);
+  return {
+    hhmm: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`,
+    hourKey: d.toISOString().slice(0, 13),
+    dateKey: d.toISOString().slice(0, 10),
+    hour: d.getUTCHours(),
+    minute: d.getUTCMinutes(),
+  };
+}
+
+function isWithinQuietHours(prefs = {}, nowMs = Date.now()) {
+  const start = String(prefs?.quietStart || '');
+  const end = String(prefs?.quietEnd || '');
+  if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end) || start === end) return false;
+  const { hhmm } = getIstanbulNow(nowMs);
+  if (start < end) return hhmm >= start && hhmm < end;
+  return hhmm >= start || hhmm < end;
+}
+
+function sanitizePushPrefs(raw = {}) {
+  const kw = Array.isArray(raw?.keywords)
+    ? raw.keywords.slice(0, 20).map((k) => String(k).trim().slice(0, 40)).filter(Boolean)
+    : [];
+  const priceAlerts = Array.isArray(raw?.priceAlerts)
+    ? raw.priceAlerts
+        .slice(0, 12)
+        .filter((a) => a && typeof a.asset === 'string' && (a.op === 'above' || a.op === 'below') && Number.isFinite(Number(a.target)) && Number(a.target) > 0)
+        .map((a) => ({
+          id: String(a.id || `${a.asset}-${a.op}-${a.target}`).slice(0, 48),
+          asset: String(a.asset).toUpperCase().slice(0, 10),
+          op: a.op,
+          target: Number(a.target),
+        }))
+    : [];
+  return {
+    quakes: raw?.quakes !== false,
+    flash: Boolean(raw?.flash),
+    morningBrief: Boolean(raw?.morningBrief),
+    keywords: kw,
+    priceAlerts,
+    quietStart: /^\d{2}:\d{2}$/.test(String(raw?.quietStart || '')) ? String(raw.quietStart) : '23:00',
+    quietEnd: /^\d{2}:\d{2}$/.test(String(raw?.quietEnd || '')) ? String(raw.quietEnd) : '07:30',
+  };
+}
+
+async function runWorkersAiText(env, systemPrompt, userPrompt, maxTokens = 450) {
+  if (!env?.AI) return null;
+  for (const model of AI_MODELS) {
+    try {
+      const aiRes = await env.AI.run(model, {
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: maxTokens,
+      });
+      const rawVal = aiRes?.response ?? aiRes?.result?.response ?? '';
+      const text = typeof rawVal === 'object' ? JSON.stringify(rawVal) : String(rawVal || '').trim();
+      if (text.length > 8) return { text, model };
+    } catch (err) {
+      logEvent('error', 'ai_run_err', { model, message: err?.message });
+    }
+  }
+  return null;
+}
+
+async function sendSingleWebPush(env, sub, message) {
+  if (!env?.VAPID_PRIVATE_JWK || !sub?.endpoint) return { ok: false, drop: false };
+  try {
+    const req = await buildPushHTTPRequest({
+      privateJWK: env.VAPID_PRIVATE_JWK,
+      subscription: { endpoint: sub.endpoint, keys: sub.keys },
+      message: {
+        payload: message,
+        adminContact: 'mailto:haber@yildizhanpos.com',
+        options: { ttl: 3600, urgency: 'high' },
+      },
+    });
+    const res = await fetch(req.endpoint, {
+      method: 'POST',
+      headers: req.headers,
+      body: req.body,
+    });
+    if (res.status === 404 || res.status === 410) return { ok: false, drop: true };
+    return { ok: res.ok, drop: false };
+  } catch {
+    return { ok: false, drop: false };
+  }
+}
+
+async function sendWebPushBroadcast(env, message, filterFn = null) {
   if (!env?.VAPID_PRIVATE_JWK || !env?.NABIZ_CACHE) return 0;
   const subs = (await readKvJson(env, 'push-subs-v1')) || [];
   if (!Array.isArray(subs) || subs.length === 0) return 0;
@@ -66,27 +176,14 @@ async function sendWebPushBroadcast(env, message) {
   let sent = 0;
 
   for (const sub of subs.slice(0, 60)) {
-    try {
-      const req = await buildPushHTTPRequest({
-        privateJWK: env.VAPID_PRIVATE_JWK,
-        subscription: sub,
-        message: {
-          payload: message,
-          adminContact: 'mailto:haber@yildizhanpos.com',
-          options: { ttl: 3600, urgency: 'high' },
-        },
-      });
-      const res = await fetch(req.endpoint, {
-        method: 'POST',
-        headers: req.headers,
-        body: req.body,
-      });
-      if (res.status === 404 || res.status === 410) continue; // drop expired sub
+    if (filterFn && !filterFn(sub)) {
       remaining.push(sub);
-      if (res.ok) sent += 1;
-    } catch {
-      remaining.push(sub);
+      continue;
     }
+    const r = await sendSingleWebPush(env, sub, message);
+    if (r.drop) continue;
+    remaining.push(sub);
+    if (r.ok) sent += 1;
   }
 
   if (remaining.length !== subs.length) {
@@ -707,34 +804,156 @@ export default {
       }
 
       if (pathname === '/api/sports' && request.method === 'GET') {
-        const key = 'sports-v1';
+        const league = (url.searchParams.get('league') || 'superlig').toLowerCase() === 'ucl' ? 'ucl' : 'superlig';
+        const key = `sports-v2-${league}`;
         const cached = await readCache(key);
         if (cached) return jsonResponse(cached, { cacheSeconds: 300 });
-        const data = await fetchSuperLig();
+        const data = await fetchSuperLig({ footballDataKey: env?.FOOTBALL_DATA_KEY || '', league });
         if (data.standings.length > 0 || data.matches.length > 0) {
           writeCache(ctx, key, data, 300);
         }
         return jsonResponse(data, { cacheSeconds: 300 });
       }
 
-      if (pathname === '/api/morning' && request.method === 'GET') {
-        const city = (url.searchParams.get('city') || 'istanbul').toLowerCase();
-        const key = `morning-v1-${city}`;
+      if (pathname === '/api/official' && request.method === 'GET') {
+        const key = 'official-v1';
         const cached = await readCache(key);
         if (cached) return jsonResponse(cached, { cacheSeconds: 1800 });
-        const data = await fetchMorningInfo(city);
-        writeCache(ctx, key, data, 1800);
+        const data = await fetchResmiGazete();
+        if (data.items.length > 0) writeCache(ctx, key, data, 3600);
         return jsonResponse(data, { cacheSeconds: 1800 });
+      }
+
+      if (pathname === '/api/alerts' && request.method === 'GET') {
+        const key = 'alerts-v1';
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 120 });
+        const [b0, b1] = await Promise.all([
+          readKvJson(env, 'batch-v1-flash'),
+          readKvJson(env, 'batch-v1-world-biz'),
+        ]);
+        const raw = [...(b0?.items || []), ...(b1?.items || [])];
+        const data = extractLiveAlerts(raw);
+        if (raw.length > 0) writeCache(ctx, key, data, 120);
+        return jsonResponse(data, { cacheSeconds: 120 });
+      }
+
+      if (pathname === '/api/intl' && request.method === 'GET') {
+        const key = 'intl-v1';
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 180 });
+        const results = await Promise.all(INTL_FEEDS.map(fetchOneFeed));
+        const rawItems = results.flatMap((r) => r.items);
+        const processed = processRawItems(rawItems, Date.now(), 400);
+        const payload = {
+          items: processed.clustered.slice(0, 100).map((a) => ({ ...a, lang: 'en' })),
+          sources: INTL_FEEDS.map((f) => f.source),
+          fetchedAt: new Date().toISOString(),
+        };
+        if (payload.items.length > 0) writeCache(ctx, key, payload, 300);
+        return jsonResponse(payload, { cacheSeconds: 180 });
+      }
+
+      if (pathname === '/api/widget' && request.method === 'GET') {
+        const [b0, extras] = await Promise.all([
+          readKvJson(env, 'batch-v1-flash'),
+          readKvJson(env, 'extras-v1'),
+        ]);
+        const sorted = [...(b0?.items || [])].sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+        const top = sorted[0] || null;
+        const mItems = extras?.markets?.items || [];
+        const usd = mItems.find((i) => i.id === 'USD');
+        const gold = mItems.find((i) => i.id === 'GAU');
+        const quake = extras?.earthquakes?.items?.[0] || null;
+        return jsonResponse(
+          {
+            headline: top?.title || 'NABIZ canlı haber akışı hazır',
+            source: top?.source || 'NABIZ',
+            link: top?.link || 'https://haber.yildizhanpos.com',
+            usd: usd ? `${usd.price.toFixed(2)} ₺` : '—',
+            gold: gold ? `${Math.round(gold.price).toLocaleString('tr-TR')} ₺` : '—',
+            quake: quake ? `M${quake.magnitude.toFixed(1)} ${quake.location}` : '',
+            updatedAt: extras?.updatedAt || b0?.fetchedAt || new Date().toISOString(),
+          },
+          { cacheSeconds: 60 }
+        );
+      }
+
+      if (pathname === '/api/archive' && request.method === 'GET') {
+        const archive = (await readKvJson(env, 'archive-daily-v1')) || { snapshots: [] };
+        const snapshots = Array.isArray(archive.snapshots) ? archive.snapshots : [];
+        const trendMap = new Map();
+        for (const s of snapshots) {
+          for (const t of s.topTopics || []) {
+            const norm = normalizeTr(t.term);
+            if (!norm) continue;
+            if (!trendMap.has(norm)) trendMap.set(norm, { term: t.term, total: 0, points: [] });
+            const entry = trendMap.get(norm);
+            entry.total += t.count;
+            entry.points.push({ ts: s.ts, count: t.count });
+          }
+        }
+        const trends = Array.from(trendMap.values())
+          .sort((a, b) => b.total - a.total)
+          .slice(0, 8);
+        return jsonResponse({ snapshots: snapshots.slice(-48), trends }, { cacheSeconds: 300 });
+      }
+
+      if (pathname === '/api/sync' && request.method === 'POST') {
+        if (!env?.NABIZ_CACHE) {
+          return jsonResponse({ error: 'Eşitleme deposu hazır değil.' }, { status: 503 });
+        }
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object') {
+          return jsonResponse({ error: 'Geçersiz eşitleme verisi.' }, { status: 400 });
+        }
+        const serialized = JSON.stringify({
+          app: 'NABIZ',
+          syncedAt: new Date().toISOString(),
+          theme: ['light', 'dark', 'oled'].includes(body.theme) ? body.theme : 'light',
+          viewMode: ['manset', 'grid', 'list'].includes(body.viewMode) ? body.viewMode : 'manset',
+          refreshInterval: Number(body.refreshInterval) || 60000,
+          weatherCity: String(body.weatherCity || 'istanbul').slice(0, 30),
+          readerFont: body.readerFont === 'sans' ? 'sans' : 'serif',
+          hideNoise: body.hideNoise !== false,
+          bookmarks: Array.isArray(body.bookmarks) ? body.bookmarks.slice(0, 80) : [],
+          bookmarkTags: body.bookmarkTags && typeof body.bookmarkTags === 'object' ? body.bookmarkTags : {},
+          disabledSources: Array.isArray(body.disabledSources) ? body.disabledSources.slice(0, 60) : [],
+          customFeeds: Array.isArray(body.customFeeds) ? body.customFeeds.slice(0, 20) : [],
+          keywords: Array.isArray(body.keywords) ? body.keywords.slice(0, 40) : [],
+          mutedKeywords: Array.isArray(body.mutedKeywords) ? body.mutedKeywords.slice(0, 40) : [],
+          pushPrefs: sanitizePushPrefs(body.pushPrefs || {}),
+        });
+        if (serialized.length > 64 * 1024) {
+          return jsonResponse({ error: 'Eşitleme paketi çok büyük (maks 64 KB).' }, { status: 413 });
+        }
+        const requested = String(body.code || '').toUpperCase().trim();
+        const code = /^[A-HJ-NP-Z2-9]{6}$/.test(requested) ? requested : generateSyncCode();
+        await env.NABIZ_CACHE.put(`sync-${code}`, serialized, { expirationTtl: 30 * 86400 });
+        return jsonResponse({ ok: true, code, expiresInDays: 30 });
+      }
+
+      if (pathname === '/api/sync' && request.method === 'GET') {
+        const code = String(url.searchParams.get('code') || '').toUpperCase().trim();
+        if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) {
+          return jsonResponse({ error: 'Geçersiz eşitleme kodu.' }, { status: 400 });
+        }
+        const data = await readKvJson(env, `sync-${code}`);
+        if (!data) {
+          return jsonResponse({ error: 'Bu kod bulunamadı veya süresi dolmuş.' }, { status: 404 });
+        }
+        return jsonResponse(data);
       }
 
       if (pathname === '/api/version' && request.method === 'GET') {
         return jsonResponse(
           {
-            androidVersion: '1.0.3',
-            versionCode: 4,
-            apkUrl: 'https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk',
-            releaseUrl: 'https://github.com/h716043/nabiz-haber/releases/latest',
-            notes: 'Araçlar menüsü sadeleştirmesi, gizlenen kelimeler, tam yedekleme, 59 kaynak ve release imzalı APK.',
+            androidVersion: APP_VERSION,
+            versionCode: APP_VERSION_CODE,
+            apkUrl: APK_URL,
+            releaseUrl: RELEASE_URL,
+            notes:
+              'Android ana ekran widget, paylaşım menüsü, bildirim kanalları, fiyat/kelime push alarmları, AI haber sohbeti, Resmi Gazete, Dünya (EN), QR eşitleme ve Zaman Makinesi.',
           },
           { cacheSeconds: 300 }
         );
@@ -821,6 +1040,87 @@ export default {
         return jsonResponse(fallback);
       }
 
+      if (pathname === '/api/morning' && request.method === 'GET') {
+        const city = (url.searchParams.get('city') || 'istanbul').toLowerCase();
+        const key = `morning-v1-${city}`;
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 1800 });
+        const data = await fetchMorningInfo(city);
+        writeCache(ctx, key, data, 1800);
+        return jsonResponse(data, { cacheSeconds: 1800 });
+      }
+
+      if (pathname === '/api/ai-ask' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const title = String(body.title || '').slice(0, 300);
+        const text = String(body.text || '').slice(0, 4000);
+        const question = String(body.question || '').trim().slice(0, 400);
+        if (!question) {
+          return jsonResponse({ error: 'Lütfen bir soru yazın.' }, { status: 400 });
+        }
+        const aiOut = await runWorkersAiText(
+          env,
+          'Sen tarafsız Türkçe haber asistanısın. Soruları sadece verilen haber başlığı ve metnine dayanarak kısa, anlaşılır ve net cevapla. Metinde olmayan bilgileri uydurma; eksikse belirt.',
+          `Başlık: ${title}\n\nMetin: ${text}\n\nKullanıcı sorusu: ${question}`,
+          360
+        );
+        if (aiOut) {
+          return jsonResponse({ answer: aiOut.text, provider: 'Cloudflare Workers AI', model: aiOut.model });
+        }
+        return jsonResponse({
+          answer: `Bu soruya yanıt vermek için haber metninden öne çıkan özet: ${text.slice(0, 280) || title}`,
+          provider: 'Yerel Özet',
+        });
+      }
+
+      if (pathname === '/api/ai-compare' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const items = Array.isArray(body.items) ? body.items.slice(0, 6) : [];
+        if (items.length < 2) {
+          return jsonResponse({ error: 'Karşılaştırma için en az 2 kaynak gerekir.' }, { status: 400 });
+        }
+        const formatted = items
+          .map((i, idx) => `${idx + 1}. [${String(i.source || '').slice(0, 30)}] ${String(i.title || '').slice(0, 180)} — ${String(i.summary || '').slice(0, 220)}`)
+          .join('\n');
+        const aiOut = await runWorkersAiText(
+          env,
+          'Sen tarafsız bir medya analistisin. Aynı haberi veren farklı yayın organlarının başlık/çerçeve farklarını, ortak gerçekleri ve vurgu tonlarını 3-4 kısa maddede Türkçe açıkla. Taraf tutma, uydurma ekleme.',
+          formatted,
+          420
+        );
+        if (aiOut) {
+          return jsonResponse({ analysis: aiOut.text, provider: 'Cloudflare Workers AI', model: aiOut.model });
+        }
+        return jsonResponse({
+          analysis: `${items.length} farklı kaynak (${items.map((i) => i.source).join(', ')}) aynı gelişmeyi aktarıyor. Başlıkları yan yana inceleyerek vurgu farklarını görebilirsiniz.`,
+          provider: 'Yerel Özet',
+        });
+      }
+
+      if (pathname === '/api/ai-brief' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const items = Array.isArray(body.items) ? body.items.slice(0, 6) : [];
+        if (items.length === 0) {
+          return jsonResponse({ error: 'Bülten için haber bulunamadı.' }, { status: 400 });
+        }
+        const digest = items
+          .map((i, idx) => `${idx + 1}. ${String(i.source || '')}: ${String(i.title || '').slice(0, 180)}`)
+          .join('\n');
+        const aiOut = await runWorkersAiText(
+          env,
+          'Sen Türkçe haber radyosu spikerisin. Verilen 5-6 başlığı "Merhaba, NABIZ gündem bülteni..." şeklinde başlayıp akıcı, doğal, kısa (maks 160 kelime) tek bir sesli haber bülteni metnine dönüştür. Başlık dışı bilgi uydurma.',
+          digest,
+          420
+        );
+        if (aiOut) {
+          return jsonResponse({ script: aiOut.text, provider: 'Cloudflare Workers AI', model: aiOut.model });
+        }
+        return jsonResponse({
+          script: `Merhaba, NABIZ gündem özeti. ${items.map((i) => `${i.source} aktarıyor: ${i.title}.`).join(' ')}`,
+          provider: 'Yerel Özet',
+        });
+      }
+
       if (pathname === '/api/push/public-key' && request.method === 'GET') {
         return jsonResponse({ publicKey: env?.VAPID_PUBLIC_KEY || '' });
       }
@@ -835,9 +1135,32 @@ export default {
         }
         const existing = (await readKvJson(env, 'push-subs-v1')) || [];
         const filtered = existing.filter((s) => s.endpoint !== sub.endpoint);
-        filtered.unshift({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } });
+        filtered.unshift({
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+          prefs: sanitizePushPrefs(sub.prefs || {}),
+        });
         await writeKvJson(env, 'push-subs-v1', filtered.slice(0, 200), 30 * 86400);
         return jsonResponse({ ok: true, count: Math.min(200, filtered.length) });
+      }
+
+      if (pathname === '/api/push/prefs' && request.method === 'PUT') {
+        const body = await request.json().catch(() => null);
+        if (!body?.endpoint || !env?.NABIZ_CACHE) {
+          return jsonResponse({ error: 'Abonelik bilgisi eksik.' }, { status: 400 });
+        }
+        const existing = (await readKvJson(env, 'push-subs-v1')) || [];
+        let found = false;
+        const next = existing.map((s) => {
+          if (s.endpoint !== body.endpoint) return s;
+          found = true;
+          return { ...s, prefs: sanitizePushPrefs(body.prefs || {}) };
+        });
+        if (!found) {
+          return jsonResponse({ error: 'Aktif push aboneliği bulunamadı.' }, { status: 404 });
+        }
+        await writeKvJson(env, 'push-subs-v1', next, 30 * 86400);
+        return jsonResponse({ ok: true });
       }
 
       if (pathname === '/api/push/subscribe' && request.method === 'DELETE') {
@@ -946,21 +1269,172 @@ export default {
             { markets, earthquakes, updatedAt: new Date().toISOString() },
             3600
           );
-          // Send real Web Push alert for new M4.5+ earthquakes in Turkey
-          const bigQuake = earthquakes?.items?.find(
-            (q) => q.magnitude >= 4.5 && Date.now() - q.time < 30 * 60_000
-          );
-          if (bigQuake) {
-            const lastId = await env.NABIZ_CACHE.get('last-pushed-quake');
-            if (lastId !== bigQuake.id) {
-              await env.NABIZ_CACHE.put('last-pushed-quake', bigQuake.id, { expirationTtl: 86400 });
-              await sendWebPushBroadcast(env, {
-                title: `DEPREM M${bigQuake.magnitude.toFixed(1)} — ${bigQuake.location}`,
-                body: `Derinlik: ${bigQuake.depth.toFixed(1)} km · Kaynak: ${bigQuake.source}`,
-                url: '/',
-                tag: bigQuake.id,
-              });
+
+          const subs = (await readKvJson(env, 'push-subs-v1')) || [];
+          if (Array.isArray(subs) && subs.length > 0 && env?.VAPID_PRIVATE_JWK) {
+            const nowMs = Date.now();
+            const trNow = getIstanbulNow(nowMs);
+            let subsChanged = false;
+            const remaining = [];
+            const pushedMap = (await readKvJson(env, 'last-pushed-alerts-v1')) || {};
+            let pushedChanged = false;
+
+            const bigQuake = earthquakes?.items?.find(
+              (q) => q.magnitude >= 4.5 && nowMs - q.time < 30 * 60_000
+            );
+            const flashCandidate = data.items
+              .filter((i) => i.publishedAt && nowMs - i.publishedAt < 25 * 60_000)
+              .sort((a, b) => b.publishedAt - a.publishedAt)[0];
+            const marketById = new Map((markets?.items || []).map((m) => [m.id, m]));
+            const lastMorning = pushedMap.morningDate;
+            const sendMorningNow = trNow.hour === 8 && trNow.minute < 35 && lastMorning !== trNow.dateKey;
+            let pushBudget = 15; // keep scheduled() safely under 50 subrequests/run
+
+            for (const sub of subs.slice(0, 60)) {
+              const prefs = sub.prefs || { quakes: true };
+              const quiet = isWithinQuietHours(prefs, nowMs);
+              let dropped = false;
+
+              if (pushBudget <= 0) {
+                remaining.push(sub);
+                continue;
+              }
+
+              // 1) Earthquake push (M5.0+ overrides quiet hours)
+              if (bigQuake && prefs.quakes !== false && (!quiet || bigQuake.magnitude >= 5.0)) {
+                const qKey = `q:${bigQuake.id}`;
+                if (pushedMap[qKey] !== 'all') {
+                  pushBudget -= 1;
+                  const r = await sendSingleWebPush(env, sub, {
+                    title: `DEPREM M${bigQuake.magnitude.toFixed(1)} — ${bigQuake.location}`,
+                    body: `Derinlik: ${bigQuake.depth.toFixed(1)} km · Kaynak: ${bigQuake.source}`,
+                    url: '/',
+                    tag: bigQuake.id,
+                    channel: 'nabiz_quake',
+                  });
+                  if (r.drop) dropped = true;
+                }
+              }
+
+              // 2) Price target alerts
+              if (!dropped && !quiet && pushBudget > 0 && Array.isArray(prefs.priceAlerts) && prefs.priceAlerts.length > 0) {
+                for (const rule of prefs.priceAlerts) {
+                  if (pushBudget <= 0) break;
+                  const m = marketById.get(rule.asset);
+                  if (!m || !Number.isFinite(m.price)) continue;
+                  const hit = rule.op === 'above' ? m.price >= rule.target : m.price <= rule.target;
+                  if (!hit) continue;
+                  const pKey = `p:${sub.endpoint.slice(-14)}:${rule.id}:${trNow.dateKey}`;
+                  if (pushedMap[pKey]) continue;
+                  pushBudget -= 1;
+                  const r = await sendSingleWebPush(env, sub, {
+                    title: `Fiyat Alarmı: ${m.symbol}`,
+                    body: `${m.label} ${m.price.toFixed(m.decimals ?? 2)} ${m.unit} (${rule.op === 'above' ? 'hedef üstü' : 'hedef altı'}: ${rule.target})`,
+                    url: '/',
+                    tag: pKey,
+                    channel: 'nabiz_price',
+                  });
+                  if (r.drop) { dropped = true; break; }
+                  if (r.ok) { pushedMap[pKey] = 1; pushedChanged = true; }
+                }
+              }
+
+              // 3) Keyword / flash alerts
+              if (!dropped && !quiet && pushBudget > 0 && flashCandidate && (prefs.flash || (Array.isArray(prefs.keywords) && prefs.keywords.length > 0))) {
+                const hay = normalizeTr(`${flashCandidate.title} ${flashCandidate.summary || ''}`);
+                const matchedKw = (prefs.keywords || []).find((k) => {
+                  const nk = normalizeTr(k);
+                  return nk && hay.includes(nk);
+                });
+                const isFlashHit = prefs.flash && /\b(son dakika|flas|acil)\b/.test(hay);
+                if (matchedKw || isFlashHit) {
+                  const fKey = `f:${sub.endpoint.slice(-14)}:${flashCandidate.id}`;
+                  if (!pushedMap[fKey]) {
+                    pushBudget -= 1;
+                    const r = await sendSingleWebPush(env, sub, {
+                      title: matchedKw ? `Takip: ${matchedKw}` : 'NABIZ Son Dakika',
+                      body: `${flashCandidate.source}: ${flashCandidate.title}`,
+                      url: '/',
+                      tag: flashCandidate.id,
+                      channel: 'nabiz_flash',
+                    });
+                    if (r.drop) dropped = true;
+                    else if (r.ok) { pushedMap[fKey] = 1; pushedChanged = true; }
+                  }
+                }
+              }
+
+              // 4) Morning 08:00 TR brief push
+              if (!dropped && pushBudget > 0 && sendMorningNow && prefs.morningBrief) {
+                const topHeadlines = data.items
+                  .slice(0, 2)
+                  .map((i) => i.title)
+                  .join(' · ');
+                pushBudget -= 1;
+                const r = await sendSingleWebPush(env, sub, {
+                  title: 'NABIZ Sabah Özeti',
+                  body: topHeadlines || 'Günün öne çıkan gelişmeleri hazır.',
+                  url: '/',
+                  tag: `morning-${trNow.dateKey}`,
+                  channel: 'nabiz_morning',
+                });
+                if (r.drop) dropped = true;
+              }
+
+              if (dropped) subsChanged = true;
+              else remaining.push(sub);
             }
+
+            if (bigQuake && pushedMap[`q:${bigQuake.id}`] !== 'all') {
+              pushedMap[`q:${bigQuake.id}`] = 'all';
+              pushedChanged = true;
+            }
+            if (sendMorningNow) {
+              pushedMap.morningDate = trNow.dateKey;
+              pushedChanged = true;
+            }
+            if (pushedChanged) {
+              const keys = Object.keys(pushedMap);
+              const trimmed = keys.length > 200
+                ? Object.fromEntries(keys.slice(-150).map((k) => [k, pushedMap[k]]))
+                : pushedMap;
+              await writeKvJson(env, 'last-pushed-alerts-v1', trimmed, 48 * 3600);
+            }
+            if (subsChanged) {
+              await writeKvJson(env, 'push-subs-v1', remaining, 30 * 86400);
+            }
+          }
+        }
+
+        // Hourly rolling 48h Time-Machine Archive snapshot (max 24 KV writes/day)
+        if (slot === 2 && env?.NABIZ_CACHE) {
+          const { hourKey } = getIstanbulNow(Date.now());
+          const lastHour = await env.NABIZ_CACHE.get('last-archive-hour');
+          if (lastHour !== hourKey) {
+            const [b0, b1] = await Promise.all([
+              readKvJson(env, 'batch-v1-flash'),
+              readKvJson(env, 'batch-v1-world-biz'),
+            ]);
+            const merged = processRawItems([...(b0?.items || []), ...(b1?.items || []), ...data.items], Date.now(), 900);
+            const snapshot = {
+              ts: new Date().toISOString(),
+              hourKey,
+              total: merged.clustered.length,
+              flashCount: merged.clustered.filter((a) => a.isFlash).length,
+              topTopics: extractTrendingTopics(merged.clustered, 10),
+              topHeadlines: merged.clustered.slice(0, 6).map((a) => ({
+                id: a.id,
+                title: a.title,
+                source: a.source,
+                link: a.link,
+                clusterSize: a.clusterSize || 1,
+              })),
+            };
+            const existingArchive = (await readKvJson(env, 'archive-daily-v1')) || { snapshots: [] };
+            const snaps = Array.isArray(existingArchive.snapshots) ? existingArchive.snapshots : [];
+            snaps.push(snapshot);
+            await writeKvJson(env, 'archive-daily-v1', { snapshots: snaps.slice(-48) }, 7 * 86400);
+            await env.NABIZ_CACHE.put('last-archive-hour', hourKey, { expirationTtl: 7200 });
           }
         }
         logEvent('info', 'cron_refresh_ok', {

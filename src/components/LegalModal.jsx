@@ -49,6 +49,15 @@ export function LegalModal({ open, onClose, totalFeeds = 59 }) {
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 12, borderTop: '1px solid var(--border)' }}>
             <a
+              href="/gizlilik.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-secondary"
+              style={{ height: 34, padding: '0 12px', fontSize: 12.5 }}
+            >
+              Gizlilik Politikası <ExternalLink size={13} />
+            </a>
+            <a
               href="https://github.com/h716043/nabiz-haber/issues/new"
               target="_blank"
               rel="noopener noreferrer"

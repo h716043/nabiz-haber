@@ -12,6 +12,7 @@ import { EmptyState, NewsSkeleton } from './components/EmptyAndError.jsx';
 import { MobileBottomNav } from './components/MobileBottomNav.jsx';
 import { RadioPlayer } from './components/RadioPlayer.jsx';
 import { EarthquakeModal, EarthquakeStrip } from './components/EarthquakeStrip.jsx';
+import { AlertsStrip } from './components/AlertsStrip.jsx';
 import { MarketsModal } from './components/MarketsModal.jsx';
 import { DailyBriefModal } from './components/DailyBriefModal.jsx';
 import { LiveTvModal } from './components/LiveTvModal.jsx';
@@ -26,6 +27,7 @@ import { useLocalStorage } from './hooks/useLocalStorage.js';
 import { extractTrendingTopics, processRawItems } from '../shared/newsCore.js';
 import { analyzeNoise } from '../shared/noiseFilter.js';
 import { apiUrl, isNativeApp } from './utils/api.js';
+import { APK_URL, APP_VERSION, APP_VERSION_CODE } from '../shared/version.js';
 import {
   findMatchingKeywords,
   getCategoryLabel,
@@ -33,7 +35,6 @@ import {
 } from './utils/format.js';
 
 const PAGE_STEP = 36;
-const APP_VERSION_CODE = 4;
 
 export default function App() {
   // Persistent user preferences
@@ -54,7 +55,19 @@ export default function App() {
   const [bookmarkTags, setBookmarkTags] = useLocalStorage('nabiz_bookmark_tags', {});
   const [categoryStats, setCategoryStats] = useLocalStorage('nabiz_cat_stats', {});
   const [hideNoise, setHideNoise] = useLocalStorage('nabiz_hide_noise', true);
+  const [pushPrefs, setPushPrefs] = useLocalStorage('nabiz_push_prefs', {
+    quakes: true,
+    flash: false,
+    morningBrief: false,
+    priceAlerts: [],
+    quietStart: '23:00',
+    quietEnd: '07:30',
+  });
   const [savedFolder, setSavedFolder] = useState('tumu');
+  const [sportsLeague, setSportsLeague] = useState('superlig');
+  const [intlItems, setIntlItems] = useState([]);
+  const [intlLoading, setIntlLoading] = useState(false);
+  const [pullDist, setPullDist] = useState(0);
 
   // Navigation & filters
   const [activeCategory, setActiveCategory] = useState('tumu');
@@ -220,12 +233,27 @@ export default function App() {
     }
   }, []);
 
-  const fetchSports = useCallback(async () => {
+  const fetchSports = useCallback(async (league = 'superlig') => {
     try {
-      const res = await fetch(apiUrl('/api/sports'));
+      const res = await fetch(apiUrl(`/api/sports?league=${encodeURIComponent(league)}`));
       if (res.ok) setSports(await res.json());
     } catch {
       // silent
+    }
+  }, []);
+
+  const fetchIntl = useCallback(async () => {
+    setIntlLoading(true);
+    try {
+      const res = await fetch(apiUrl('/api/intl'));
+      if (res.ok) {
+        const d = await res.json();
+        setIntlItems(d.items || []);
+      }
+    } catch {
+      // silent
+    } finally {
+      setIntlLoading(false);
     }
   }, []);
 
@@ -422,6 +450,53 @@ export default function App() {
     [notificationsEnabled, keywords]
   );
 
+  // Lazy-load international English feeds only when user opens Dünya (EN)
+  useEffect(() => {
+    if (activeCategory === 'intl' && intlItems.length === 0 && !intlLoading) {
+      fetchIntl();
+    }
+  }, [activeCategory, intlItems.length, intlLoading, fetchIntl]);
+
+  // Refetch sports table when league switcher changes
+  useEffect(() => {
+    fetchSports(sportsLeague);
+  }, [sportsLeague, fetchSports]);
+
+  // Handle Android Share Intent URL ("NABIZ'da Oku") & web ?url= / ?sync= deep links
+  const openSharedUrl = useCallback(async (rawUrl) => {
+    const clean = String(rawUrl || '').trim();
+    if (!/^https?:\/\//i.test(clean)) return;
+    let host = clean;
+    try { host = new URL(clean).hostname.replace(/^www\./, ''); } catch {}
+    const placeholder = {
+      id: `shared-${Date.now()}`,
+      title: `Paylaşılan haber yükleniyor (${host})…`,
+      summary: '',
+      link: clean,
+      source: host,
+      short: host.slice(0, 3).toUpperCase(),
+      sourceColor: '#1e3a8a',
+      publishedAt: Date.now(),
+      category: 'gundem',
+      categories: ['gundem'],
+    };
+    setReaderArticle(placeholder);
+    try {
+      const res = await fetch(apiUrl(`/api/article?url=${encodeURIComponent(clean)}`));
+      const data = await res.json();
+      if (res.ok && data?.title) {
+        setReaderArticle({
+          ...placeholder,
+          title: data.title,
+          summary: data.description || '',
+          image: data.image || '',
+        });
+      }
+    } catch {
+      showToast('Paylaşılan bağlantı okuyucuda açılamadı.');
+    }
+  }, [showToast]);
+
   // Check for newer Android APK release inside the native app
   useEffect(() => {
     if (!isNativeApp()) return;
@@ -606,6 +681,8 @@ export default function App() {
         savedFolder === 'tumu'
           ? bookmarks
           : bookmarks.filter((b) => (bookmarkTags[b.id] || 'okunacak') === savedFolder);
+    } else if (activeCategory === 'intl') {
+      base = intlItems;
     } else if (activeCategory === 'takiptekiler') {
       base = watchMatches;
     } else if (activeCategory === 'sehrim') {
@@ -687,6 +764,7 @@ export default function App() {
   }, [
     activeCategory,
     bookmarks,
+    intlItems,
     savedFolder,
     bookmarkTags,
     watchMatches,
@@ -959,17 +1037,140 @@ export default function App() {
       const saveRes = await fetch(apiUrl('/api/push/subscribe'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(sub.toJSON()),
+        body: JSON.stringify({
+          ...sub.toJSON(),
+          prefs: { ...pushPrefs, keywords },
+        }),
       });
       if (!saveRes.ok) throw new Error('Abonelik kaydedilemedi');
       setPushSubscribed(true);
-      showToast('Arka plan deprem uyarıları (M4.5+) açıldı!');
+      showToast('Arka plan bildirimleri açıldı!');
     } catch (err) {
       showToast(err?.message || 'Push aboneliği sırasında hata oluştu.');
     } finally {
       setPushBusy(false);
     }
   };
+
+  const handleSavePushPrefs = useCallback(async (nextPrefs) => {
+    setPushPrefs(nextPrefs);
+    if (isNativeApp() || !('serviceWorker' in navigator)) return;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const existing = await reg.pushManager?.getSubscription?.();
+      if (existing) {
+        await fetch(apiUrl('/api/push/prefs'), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: existing.endpoint, prefs: { ...nextPrefs, keywords } }),
+        });
+      }
+      showToast('Bildirim / alarm tercihi kaydedildi.');
+    } catch {
+      // already stored locally
+    }
+  }, [setPushPrefs, keywords, showToast]);
+
+  const applySyncData = useCallback((data) => {
+    if (!data || data.app !== 'NABIZ') throw new Error('Geçersiz NABIZ eşitleme verisi.');
+    if (['light', 'dark', 'oled'].includes(data.theme)) setTheme(data.theme);
+    if (['manset', 'grid', 'list'].includes(data.viewMode)) setViewMode(data.viewMode);
+    if (typeof data.refreshInterval === 'number') setRefreshInterval(data.refreshInterval);
+    if (typeof data.weatherCity === 'string') setWeatherCity(data.weatherCity);
+    if (['serif', 'sans'].includes(data.readerFont)) setReaderFont(data.readerFont);
+    if (typeof data.hideNoise === 'boolean') setHideNoise(data.hideNoise);
+    if (Array.isArray(data.bookmarks)) setBookmarks(data.bookmarks);
+    if (data.bookmarkTags && typeof data.bookmarkTags === 'object') setBookmarkTags(data.bookmarkTags);
+    if (Array.isArray(data.disabledSources)) setDisabledSources(data.disabledSources);
+    if (Array.isArray(data.customFeeds)) setCustomFeeds(data.customFeeds);
+    if (Array.isArray(data.keywords)) setKeywords(data.keywords);
+    if (Array.isArray(data.mutedKeywords)) setMutedKeywords(data.mutedKeywords);
+    if (data.pushPrefs && typeof data.pushPrefs === 'object') setPushPrefs(data.pushPrefs);
+  }, [setTheme, setViewMode, setRefreshInterval, setWeatherCity, setReaderFont, setHideNoise, setBookmarks, setBookmarkTags, setDisabledSources, setCustomFeeds, setKeywords, setMutedKeywords, setPushPrefs]);
+
+  const handleCreateSync = useCallback(async (existingCode) => {
+    const res = await fetch(apiUrl('/api/sync'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: existingCode,
+        theme, viewMode, refreshInterval, weatherCity, readerFont, hideNoise,
+        bookmarks, bookmarkTags, disabledSources, customFeeds, keywords, mutedKeywords, pushPrefs,
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok || !d.code) throw new Error(d.error || 'Eşitleme kodu oluşturulamadı.');
+    showToast(`Eşitleme kodu hazır: ${d.code}`);
+    return d.code;
+  }, [theme, viewMode, refreshInterval, weatherCity, readerFont, hideNoise, bookmarks, bookmarkTags, disabledSources, customFeeds, keywords, mutedKeywords, pushPrefs, showToast]);
+
+  const handlePullSync = useCallback(async (code) => {
+    const res = await fetch(apiUrl(`/api/sync?code=${encodeURIComponent(code)}`));
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Kod bulunamadı.');
+    applySyncData(d);
+    showToast('Cihaz ayarları başarıyla eşitlendi!');
+  }, [applySyncData, showToast]);
+
+  // Listen for Android Share Intent URL + web ?url= / ?sync= query params
+  useEffect(() => {
+    const onShareEvt = (e) => {
+      if (e?.detail) openSharedUrl(e.detail);
+    };
+    window.addEventListener('nabiz-share-url', onShareEvt);
+    if (window.__NABIZ_SHARED_URL__) {
+      const pending = window.__NABIZ_SHARED_URL__;
+      window.__NABIZ_SHARED_URL__ = '';
+      openSharedUrl(pending);
+    }
+    const params = new URLSearchParams(window.location.search);
+    const sharedQ = params.get('url');
+    const syncQ = params.get('sync');
+    if (sharedQ) {
+      openSharedUrl(sharedQ);
+      params.delete('url');
+      window.history.replaceState({}, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`);
+    } else if (syncQ && /^[A-HJ-NP-Z2-9]{6}$/i.test(syncQ)) {
+      handlePullSync(syncQ.toUpperCase()).catch(() => {});
+      params.delete('sync');
+      window.history.replaceState({}, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`);
+    }
+    return () => window.removeEventListener('nabiz-share-url', onShareEvt);
+  }, [openSharedUrl, handlePullSync]);
+
+  // Mobile pull-to-refresh touch gesture with haptic pulse
+  const pullStartRef = useRef(0);
+  useEffect(() => {
+    const onStart = (e) => {
+      if (readerArticle || sourcesModalOpen || keywordsModalOpen || morningModalOpen || analyticsModalOpen) return;
+      if (window.scrollY <= 0 && e.touches?.length === 1) {
+        pullStartRef.current = e.touches[0].clientY;
+      } else {
+        pullStartRef.current = 0;
+      }
+    };
+    const onMove = (e) => {
+      if (!pullStartRef.current || window.scrollY > 0) return;
+      const dy = e.touches[0].clientY - pullStartRef.current;
+      if (dy > 16) setPullDist(Math.min(82, Math.round(dy * 0.5)));
+    };
+    const onEnd = () => {
+      if (pullDist >= 60 && !isRefreshing) {
+        navigator.vibrate?.(12);
+        handleManualRefresh();
+      }
+      pullStartRef.current = 0;
+      setPullDist(0);
+    };
+    window.addEventListener('touchstart', onStart, { passive: true });
+    window.addEventListener('touchmove', onMove, { passive: true });
+    window.addEventListener('touchend', onEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onStart);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onEnd);
+    };
+  }, [pullDist, isRefreshing, readerArticle, sourcesModalOpen, keywordsModalOpen, morningModalOpen, analyticsModalOpen, handleManualRefresh]);
 
   const exportFullBackup = () => {
     const payload = {
@@ -1137,6 +1338,13 @@ export default function App() {
 
       <BreakingTicker items={breakingTickerItems} onSelectArticle={openArticle} />
       <EarthquakeStrip data={earthquakes} onOpenModal={() => setQuakeModalOpen(true)} />
+      <AlertsStrip articles={mergedOverview} onOpenArticle={openArticle} />
+
+      {pullDist > 8 && (
+        <div className="pull-refresh-pill" style={{ height: pullDist }}>
+          <span>{pullDist >= 60 ? 'Bırak ve yenile ↓' : 'Yenilemek için çek…'}</span>
+        </div>
+      )}
 
       <NavAndFilters
         activeCategory={activeCategory}
@@ -1186,39 +1394,6 @@ export default function App() {
         onOpenMorning={() => setMorningModalOpen(true)}
         onOpenLegal={() => setLegalModalOpen(true)}
       />
-
-      {apkUpdate && (
-        <div
-          style={{
-            background: 'var(--accent-crimson)',
-            color: '#fff',
-            fontSize: 12.5,
-            padding: '7px 14px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 10,
-            flexWrap: 'wrap',
-          }}
-        >
-          <span><strong>Yeni sürüm mevcut:</strong> NABIZ v{apkUpdate.androidVersion}</span>
-          <a
-            href={apkUpdate.apkUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              background: '#fff',
-              color: '#c81e1e',
-              padding: '2px 10px',
-              borderRadius: 999,
-              fontWeight: 700,
-              fontSize: 12,
-            }}
-          >
-            Güncelle
-          </a>
-        </div>
-      )}
 
       {pendingNewCount > 0 && (
         <div className="new-pill-wrap">
@@ -1362,9 +1537,15 @@ export default function App() {
             </div>
           )}
 
-          {activeCategory === 'spor' && <SuperLigCard data={sports} />}
+          {activeCategory === 'spor' && (
+            <SuperLigCard
+              data={sports}
+              league={sportsLeague}
+              onLeagueChange={setSportsLeague}
+            />
+          )}
 
-          {loading ? (
+          {loading || (activeCategory === 'intl' && intlLoading && intlItems.length === 0) ? (
             <NewsSkeleton />
           ) : errorMsg && overviewItems.length === 0 ? (
             <EmptyState
@@ -1480,7 +1661,7 @@ export default function App() {
             </span>
             {!isNativeApp() && (
               <a
-                href="https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk"
+                href={APK_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{
@@ -1492,7 +1673,7 @@ export default function App() {
                 }}
               >
                 <Download size={13} />
-                Android APK İndir (v1.0.3)
+                Android APK İndir (v{APP_VERSION})
               </a>
             )}
             <button
@@ -1568,6 +1749,8 @@ export default function App() {
         edgeHealth={edgeHealth}
         onExportBackup={exportFullBackup}
         onImportBackup={importFullBackup}
+        onCreateSync={handleCreateSync}
+        onPullSync={handlePullSync}
       />
 
       <KeywordsModal
@@ -1594,6 +1777,8 @@ export default function App() {
         pushSubscribed={pushSubscribed}
         pushBusy={pushBusy}
         onTogglePush={handleTogglePush}
+        pushPrefs={pushPrefs}
+        onSavePushPrefs={handleSavePushPrefs}
       />
 
       <MobileBottomNav
@@ -1645,6 +1830,10 @@ export default function App() {
         totalFeeds={totalFeeds}
         onOpenArticle={openArticle}
         onListenBrief={(items) => handleStartRadio(items, 'Günün Özeti')}
+        onListenScript={(script, label) => {
+          const ok = radio.playQueue([{ id: `brief-${Date.now()}`, title: label, speechText: script }], label);
+          if (!ok) showToast('Bu tarayıcı sesli okumayı desteklemiyor.');
+        }}
         onToast={showToast}
       />
 

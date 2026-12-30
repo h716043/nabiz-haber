@@ -25,8 +25,7 @@ import {
 } from 'lucide-react';
 import { WeatherBadge } from './WeatherBadge.jsx';
 import { isNativeApp } from '../utils/api.js';
-
-const APK_URL = 'https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk';
+import { APK_URL, APP_VERSION } from '../../shared/version.js';
 import {
   formatLiveClock,
   formatMastheadDate,
@@ -124,7 +123,7 @@ export function Masthead({
                 className="live-pill apk-pill hide-xs"
                 target="_blank"
                 rel="noopener noreferrer"
-                title="NABIZ Android APK dosyasını indir (4,8 MB)"
+                title={`NABIZ Android APK dosyasını indir (v${APP_VERSION})`}
               >
                 <Download size={12} />
                 <span>Android APK</span>

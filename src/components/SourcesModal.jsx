@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Download, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
+import QRCode from 'qrcode';
+import { Check, Download, Loader2, Plus, QrCode, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { getCategoryLabel } from '../utils/format.js';
 import { apiUrl } from '../utils/api.js';
 
@@ -18,11 +19,18 @@ export function SourcesModal({
   edgeHealth = null,
   onExportBackup,
   onImportBackup,
+  onCreateSync,
+  onPullSync,
 }) {
   const [tab, setTab] = useState('sources');
   const fileRef = useRef(null);
   const [health, setHealth] = useState(null);
   const [loadingHealth, setLoadingHealth] = useState(false);
+  const [syncCode, setSyncCode] = useState('');
+  const [syncQr, setSyncQr] = useState('');
+  const [syncInput, setSyncInput] = useState('');
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncError, setSyncError] = useState('');
 
   const [newUrl, setNewUrl] = useState('');
   const [newName, setNewName] = useState('');
@@ -394,41 +402,134 @@ export function SourcesModal({
           )}
 
           {tab === 'backup' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-                Tüm tercihlerini (kaydedilen haberler, klasörler, takip ve gizlenen kelimeler,
-                özel RSS kaynakları, kapalı kaynaklar, şehir, tema ve yazı tipi) tek bir JSON dosyası
-                olarak yedekleyebilir veya başka bir cihaza (telefon ↔ bilgisayar) aktarabilirsin.
-              </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 14, background: 'var(--bg-elevated)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 14, color: 'var(--ink-strong)', marginBottom: 6 }}>
+                  <QrCode size={16} color="var(--accent-crimson)" />
+                  Kod / QR ile Cihazlar Arası Eşitleme (Üyeliksiz)
+                </div>
+                <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                  Kısa bir kod veya QR oluşturup telefon/bilgisayar arasında kayıtlı haber, gizlenen kelimeler,
+                  takip listesi ve özel RSS kaynaklarını 30 gün boyunca şifresiz profil açmadan eşitleyebilirsin.
+                </p>
 
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={onExportBackup}
-                >
-                  <Download size={15} />
-                  Tüm Ayarları Dışa Aktar (JSON)
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <Upload size={15} />
-                  Yedek Dosyası İçe Aktar
-                </button>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="application/json,.json"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file && onImportBackup) onImportBackup(file);
-                    e.target.value = '';
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ height: 36, fontSize: 12.5 }}
+                    disabled={syncBusy}
+                    onClick={async () => {
+                      setSyncBusy(true);
+                      setSyncError('');
+                      try {
+                        const code = await onCreateSync?.(syncCode || undefined);
+                        if (code) {
+                          setSyncCode(code);
+                          const qrUrl = await QRCode.toDataURL(`https://haber.yildizhanpos.com/?sync=${code}`, { width: 168, margin: 1 });
+                          setSyncQr(qrUrl);
+                        }
+                      } catch (err) {
+                        setSyncError(err?.message || 'Eşitleme kodu oluşturulamadı.');
+                      } finally {
+                        setSyncBusy(false);
+                      }
+                    }}
+                  >
+                    {syncBusy ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                    {syncCode ? 'Ayarları Koda Güncelle' : 'Eşitleme Kodu & QR Oluştur'}
+                  </button>
+                </div>
+
+                {syncCode && (
+                  <div className="sync-qr-box">
+                    {syncQr && <img src={syncQr} alt={`QR Eşitleme ${syncCode}`} width="132" height="132" style={{ borderRadius: 8, background: '#fff', padding: 4 }} />}
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Eşitleme Kodun</div>
+                      <div className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 28, fontWeight: 700, letterSpacing: '0.14em', color: 'var(--ink-strong)' }}>
+                        {syncCode}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                        Diğer cihazda QR kodu okut veya bu 6 haneli kodu aşağıya yaz. (30 gün geçerli)
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <form
+                  className="form-row"
+                  style={{ marginTop: 12, marginBottom: 0 }}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const clean = syncInput.trim().toUpperCase();
+                    if (!clean) return;
+                    setSyncBusy(true);
+                    setSyncError('');
+                    try {
+                      await onPullSync?.(clean);
+                      setSyncCode(clean);
+                      setSyncInput('');
+                    } catch (err) {
+                      setSyncError(err?.message || 'Koddan eşitleme alınamadı.');
+                    } finally {
+                      setSyncBusy(false);
+                    }
                   }}
-                />
+                >
+                  <input
+                    type="text"
+                    className="text-input tabular"
+                    style={{ fontFamily: 'var(--font-mono)', textTransform: 'uppercase', letterSpacing: '0.12em', height: 36 }}
+                    maxLength={6}
+                    placeholder="Başka cihazdan 6 haneli kod…"
+                    value={syncInput}
+                    onChange={(e) => setSyncInput(e.target.value)}
+                  />
+                  <button type="submit" className="btn-secondary" style={{ height: 36, fontSize: 12.5 }} disabled={syncBusy || syncInput.trim().length < 6}>
+                    Kodu Uygula
+                  </button>
+                </form>
+
+                {syncError && (
+                  <div style={{ marginTop: 8, fontSize: 12.5, color: 'var(--down)' }}>{syncError}</div>
+                )}
+              </div>
+
+              <div>
+                <h4 style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--ink-strong)' }}>Dosya Yedeği (JSON)</h4>
+                <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+                  Tüm tercihlerini tek bir JSON dosyası olarak bilgisayarına indirip saklayabilir veya geri yükleyebilirsin.
+                </p>
+
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={onExportBackup}
+                  >
+                    <Download size={15} />
+                    Tüm Ayarları Dışa Aktar (JSON)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    <Upload size={15} />
+                    Yedek Dosyası İçe Aktar
+                  </button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="application/json,.json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file && onImportBackup) onImportBackup(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
               </div>
             </div>
           )}

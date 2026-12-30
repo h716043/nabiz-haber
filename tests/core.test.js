@@ -6,6 +6,9 @@ import { isPrivateIp, sanitizeHttpUrl, validateExternalUrl } from '../server/sec
 import { extractArticleFromHtml } from '../server/reader.js';
 import { extractTrendingTopics } from '../shared/newsCore.js';
 import { analyzeNoise } from '../shared/noiseFilter.js';
+import { extractLiveAlerts } from '../shared/alerts.js';
+import { INTL_FEEDS } from '../server/feeds.js';
+import { APP_VERSION, APP_VERSION_CODE } from '../shared/version.js';
 
 test('decodeEntities decodes hex, decimal, and named entities including Turkish chars', () => {
   assert.equal(decodeEntities('18:26:06 &#x2B;0300'), '18:26:06 +0300');
@@ -250,4 +253,23 @@ test('analyzeNoise flags official notices, SEO greetings, and clickbait while ke
   assert.equal(analyzeNoise({ title: 'Dualı ve dini yeni yıl mesajları 2027' }).type, 'seo');
   assert.equal(analyzeNoise({ title: 'Şok karar belli oldu! İşte o isim...' }).type, 'clickbait');
   assert.equal(analyzeNoise({ title: 'Merkez Bankası faiz kararını açıkladı' }).isNoise, false);
+});
+
+test('extractLiveAlerts detects fuel hikes/discounts and MGM color warnings', () => {
+  const now = Date.now();
+  const sample = [
+    { id: '1', title: 'Motorine zam geliyor: Litresine 1,50 TL artış', source: 'AA', link: 'https://example.com/1', publishedAt: now - 1000 },
+    { id: '2', title: 'Benzin fiyatlarında indirim bekleniyor', source: 'NTV', link: 'https://example.com/2', publishedAt: now - 2000 },
+    { id: '3', title: 'Meteoroloji 12 il için sarı kod uyarısı yayınladı', source: 'TRT', link: 'https://example.com/3', publishedAt: now - 3000 },
+    { id: '4', title: 'Süper Lig derbi tarihi açıklandı', source: 'HT', link: 'https://example.com/4', publishedAt: now - 4000 },
+  ];
+  const res = extractLiveAlerts(sample, now);
+  assert.equal(res.fuel.length, 2);
+  assert.equal(res.fuel[0].direction, 'up');
+  assert.equal(res.fuel[1].direction, 'down');
+  assert.equal(res.weather.length, 1);
+  assert.equal(res.weather[0].level, 'yellow');
+  assert.ok(INTL_FEEDS.length >= 6);
+  assert.equal(APP_VERSION, '1.0.4');
+  assert.equal(APP_VERSION_CODE, 5);
 });

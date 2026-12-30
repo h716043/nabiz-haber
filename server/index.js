@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { BUILTIN_FEEDS, CATEGORIES, SOURCE_GROUPS, UNIQUE_SOURCES } from './feeds.js';
+import { BUILTIN_FEEDS, CATEGORIES, INTL_FEEDS, SOURCE_GROUPS, UNIQUE_SOURCES } from './feeds.js';
 import { aggregator } from './aggregator.js';
 import { getMarkets } from './markets.js';
 import { fetchReadableArticle } from './reader.js';
@@ -14,6 +14,10 @@ import { fetchMarketHistory } from '../shared/marketHistory.js';
 import { fetchSuperLig } from '../shared/sports.js';
 import { fetchMorningInfo } from '../shared/morning.js';
 import { analyzeNoise } from '../shared/noiseFilter.js';
+import { extractLiveAlerts } from '../shared/alerts.js';
+import { fetchResmiGazete } from '../shared/official.js';
+import { extractTrendingTopics, processRawItems } from '../shared/newsCore.js';
+import { APK_URL, APP_VERSION, APP_VERSION_CODE, RELEASE_URL } from '../shared/version.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -190,17 +194,111 @@ app.get('/api/market-history', async (req, res) => {
   }
 });
 
-let sportsCache = null;
-let sportsTs = 0;
+let sportsCache = new Map();
 app.get('/api/sports', async (req, res) => {
-  if (sportsCache && Date.now() - sportsTs < 300_000) return res.json(sportsCache);
-  const data = await fetchSuperLig();
+  const league = String(req.query.league || 'superlig').toLowerCase() === 'ucl' ? 'ucl' : 'superlig';
+  const cached = sportsCache.get(league);
+  if (cached && Date.now() - cached.ts < 300_000) return res.json(cached.data);
+  const data = await fetchSuperLig({ footballDataKey: process.env.FOOTBALL_DATA_KEY || '', league });
   if (data.standings.length > 0 || data.matches.length > 0) {
-    sportsCache = data;
-    sportsTs = Date.now();
+    sportsCache.set(league, { ts: Date.now(), data });
   }
   res.json(data);
 });
+
+let officialCache = null;
+let officialTs = 0;
+app.get('/api/official', async (req, res) => {
+  if (officialCache && Date.now() - officialTs < 3600_000) return res.json(officialCache);
+  const data = await fetchResmiGazete();
+  if (data.items.length > 0) {
+    officialCache = data;
+    officialTs = Date.now();
+  }
+  res.json(data);
+});
+
+app.get('/api/alerts', async (req, res) => {
+  await aggregator.ensureLoaded();
+  res.json(extractLiveAlerts(aggregator.articles));
+});
+
+app.get('/api/intl', async (req, res) => {
+  const results = await Promise.allSettled(
+    INTL_FEEDS.map(async (f) => {
+      const r = await safeFetch(f.url, { timeoutMs: 7000, maxBytes: 2 * 1024 * 1024 });
+      return r.ok ? parseFeedXml(r.text, f).items : [];
+    })
+  );
+  const raw = results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  const processed = processRawItems(raw, Date.now(), 400);
+  res.json({
+    items: processed.clustered.slice(0, 100).map((a) => ({ ...a, lang: 'en' })),
+    sources: INTL_FEEDS.map((f) => f.source),
+    fetchedAt: new Date().toISOString(),
+  });
+});
+
+app.get('/api/widget', async (req, res) => {
+  await aggregator.ensureLoaded();
+  const top = aggregator.articles[0] || null;
+  const m = await getMarkets().catch(() => null);
+  const usd = m?.items?.find((i) => i.id === 'USD');
+  const gold = m?.items?.find((i) => i.id === 'GAU');
+  res.json({
+    headline: top?.title || 'NABIZ canlı haber akışı hazır',
+    source: top?.source || 'NABIZ',
+    link: top?.link || 'http://localhost:3456',
+    usd: usd ? `${usd.price.toFixed(2)} ₺` : '—',
+    gold: gold ? `${Math.round(gold.price).toLocaleString('tr-TR')} ₺` : '—',
+    quake: '',
+    updatedAt: new Date().toISOString(),
+  });
+});
+
+app.get('/api/archive', async (req, res) => {
+  await aggregator.ensureLoaded();
+  const topics = extractTrendingTopics(aggregator.articles, 10);
+  const snapshot = {
+    ts: new Date().toISOString(),
+    total: aggregator.articles.length,
+    flashCount: aggregator.articles.filter((a) => a.isFlash).length,
+    topTopics: topics,
+    topHeadlines: aggregator.articles.slice(0, 6).map((a) => ({
+      id: a.id, title: a.title, source: a.source, link: a.link, clusterSize: a.clusterSize || 1,
+    })),
+  };
+  res.json({
+    snapshots: [snapshot],
+    trends: topics.slice(0, 8).map((t) => ({ term: t.term, total: t.count, points: [{ ts: snapshot.ts, count: t.count }] })),
+  });
+});
+
+app.post('/api/ai-ask', (req, res) => {
+  const text = String(req.body?.text || '').slice(0, 600);
+  res.json({ answer: text.slice(0, 280) || 'Yerel modda özet gösteriliyor.', provider: 'Yerel Özet' });
+});
+
+app.post('/api/ai-compare', (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  res.json({
+    analysis: `${items.length} farklı kaynak aynı olayı aktarıyor. Başlıkları yan yana inceleyerek vurgu farklarını görebilirsiniz.`,
+    provider: 'Yerel Özet',
+  });
+});
+
+app.post('/api/ai-brief', (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 6) : [];
+  res.json({
+    script: `Merhaba, NABIZ gündem özeti. ${items.map((i) => `${i.source} aktarıyor: ${i.title}.`).join(' ')}`,
+    provider: 'Yerel Özet',
+  });
+});
+
+app.put('/api/push/prefs', (req, res) => res.json({ ok: true }));
+
+app.post('/api/sync', (req, res) => res.status(503).json({ error: 'QR eşitleme yalnızca canlı Cloudflare sunucusunda aktiftir.' }));
+app.get('/api/sync', (req, res) => res.status(503).json({ error: 'QR eşitleme yalnızca canlı Cloudflare sunucusunda aktiftir.' }));
 
 const morningCache = new Map();
 app.get('/api/morning', async (req, res) => {
@@ -236,10 +334,10 @@ app.get('/api/push/public-key', (req, res) => {
 
 app.get('/api/version', (req, res) => {
   res.json({
-    androidVersion: '1.0.3',
-    versionCode: 4,
-    apkUrl: 'https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk',
-    releaseUrl: 'https://github.com/h716043/nabiz-haber/releases/latest',
+    androidVersion: APP_VERSION,
+    versionCode: APP_VERSION_CODE,
+    apkUrl: APK_URL,
+    releaseUrl: RELEASE_URL,
   });
 });
 

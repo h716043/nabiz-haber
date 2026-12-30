@@ -16,8 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { isNativeApp } from '../utils/api.js';
-
-const APK_URL = 'https://github.com/h716043/nabiz-haber/releases/latest/download/NABIZ-Haber.apk';
+import { APK_URL } from '../../shared/version.js';
 
 const BASE_CATEGORIES = [
   { id: 'tumu', label: 'Tümü' },
@@ -27,6 +26,7 @@ const BASE_CATEGORIES = [
   { id: 'gundem', label: 'Gündem' },
   { id: 'ekonomi', label: 'Ekonomi' },
   { id: 'dunya', label: 'Dünya' },
+  { id: 'intl', label: 'Dünya (EN)' },
   { id: 'teknoloji', label: 'Teknoloji' },
   { id: 'spor', label: 'Spor' },
   { id: 'saglik', label: 'Sağlık' },

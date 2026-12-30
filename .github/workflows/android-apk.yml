@@ -54,7 +54,7 @@ jobs:
             echo "NABIZ_KEYSTORE_PATH=$(pwd)/android/app/release.keystore" >> "$GITHUB_ENV"
           fi
 
-      - name: Build Signed Release APK
+      - name: Build Signed Release APK & Play Store AAB
         working-directory: android
         env:
           NABIZ_KEYSTORE_PASSWORD: ${{ secrets.NABIZ_KEYSTORE_PASSWORD }}
@@ -63,8 +63,9 @@ jobs:
         run: |
           chmod +x gradlew
           if [ -n "${NABIZ_KEYSTORE_PATH:-}" ] && [ -f "$NABIZ_KEYSTORE_PATH" ]; then
-            ./gradlew assembleRelease --no-daemon
+            ./gradlew assembleRelease bundleRelease --no-daemon
             cp app/build/outputs/apk/release/app-release.apk ../NABIZ-Haber.apk
+            cp app/build/outputs/bundle/release/app-release.aab ../NABIZ-Haber.aab
           else
             ./gradlew assembleDebug --no-daemon
             cp app/build/outputs/apk/debug/app-debug.apk ../NABIZ-Haber.apk
@@ -81,16 +82,26 @@ jobs:
           path: NABIZ-Haber.apk
           retention-days: 30
 
+      - name: Upload AAB artifact (Play Store)
+        if: hashFiles('NABIZ-Haber.aab') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: NABIZ-Haber-AAB
+          path: NABIZ-Haber.aab
+          retention-days: 30
+
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
+          ASSETS="NABIZ-Haber.apk"
+          if [ -f "NABIZ-Haber.aab" ]; then ASSETS="$ASSETS NABIZ-Haber.aab"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" NABIZ-Haber.apk --clobber
+            gh release upload "$TAG" $ASSETS --clobber
           else
-            gh release create "$TAG" NABIZ-Haber.apk \
-              --title "NABIZ Haber $TAG (Android APK)" \
-              --notes "Release imzalı NABIZ Android uygulaması ($TAG). Otomatik GitHub Actions ile derlendi."
+            gh release create "$TAG" $ASSETS \
+              --title "NABIZ Haber $TAG (Android APK + Play Store AAB)" \
+              --notes "Release imzalı NABIZ Android uygulaması ($TAG). Widget, paylaşım menüsü, bildirim kanalları, AI haber asistanı, QR eşitleme, Resmi Gazete, Dünya (EN), fiyat/kelime push alarmları ve Play Store AAB paketi."
           fi

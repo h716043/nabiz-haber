@@ -4,4 +4,5 @@
     <string name="title_activity_main">NABIZ Haber</string>
     <string name="package_name">com.yildizhanpos.nabiz</string>
     <string name="custom_url_scheme">com.yildizhanpos.nabiz</string>
+    <string name="widget_description">Canlı son dakika başlığı, dolar, gram altın ve deprem göstergesi</string>
 </resources>

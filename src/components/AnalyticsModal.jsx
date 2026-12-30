@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
-import { BarChart3, ShieldCheck, X } from 'lucide-react';
-import { getCategoryLabel } from '../utils/format.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BarChart3, Clock, ExternalLink, Loader2, ShieldCheck, X } from 'lucide-react';
+import { formatFullDateTime, getCategoryLabel, isSafeExternalUrl } from '../utils/format.js';
 import { analyzeNoise } from '../../shared/noiseFilter.js';
+import { apiUrl } from '../utils/api.js';
 
 const GROUP_LABELS = {
   ajans: 'Haber Ajansları',
@@ -14,6 +15,20 @@ const GROUP_LABELS = {
 };
 
 export function AnalyticsModal({ open, onClose, articles = [] }) {
+  const [tab, setTab] = useState('general');
+  const [archive, setArchive] = useState(null);
+  const [loadingArch, setLoadingArch] = useState(false);
+
+  useEffect(() => {
+    if (!open || tab !== 'archive' || archive) return;
+    setLoadingArch(true);
+    fetch(apiUrl('/api/archive'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setArchive(d))
+      .catch(() => setArchive(null))
+      .finally(() => setLoadingArch(false));
+  }, [open, tab, archive]);
+
   const stats = useMemo(() => {
     const cats = new Map();
     const groups = new Map();
@@ -84,7 +99,95 @@ export function AnalyticsModal({ open, onClose, articles = [] }) {
           </button>
         </div>
 
+        <div className="modal-tabs">
+          <button type="button" className={`cat-tab ${tab === 'general' ? 'active' : ''}`} onClick={() => setTab('general')}>
+            Genel Analiz
+          </button>
+          <button type="button" className={`cat-tab ${tab === 'archive' ? 'active' : ''}`} onClick={() => setTab('archive')}>
+            <Clock size={13} /> Zaman Makinesi & Trend
+          </button>
+        </div>
+
         <div className="modal-body">
+          {tab === 'archive' ? (
+            loadingArch ? (
+              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, padding: 28, color: 'var(--ink-muted)' }}>
+                <Loader2 size={16} className="spin" /> Arşiv ve trend verisi yükleniyor…
+              </div>
+            ) : (archive?.snapshots?.length || 0) === 0 ? (
+              <p style={{ color: 'var(--ink-muted)', fontSize: 13.5 }}>
+                Henüz saatlik arşiv kaydı birikmedi. Zaman Makinesi her saat otomatik anlık görüntü alır (son 48 saat).
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                {archive?.trends?.length > 0 && (
+                  <div>
+                    <h3 className="related-title">Trend Konu Yoğunluğu (Son 48 Saat)</h3>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                      {archive.trends.map((t) => {
+                        const vals = t.points.map((p) => p.count);
+                        const max = Math.max(1, ...vals);
+                        const bars = t.points.slice(-16);
+                        return (
+                          <div key={t.term} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', background: 'var(--bg-elevated)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700, color: 'var(--ink-strong)', marginBottom: 6 }}>
+                              <span>#{t.term}</span>
+                              <span className="tabular" style={{ color: 'var(--accent-crimson)' }}>{t.total}</span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 28 }}>
+                              {bars.map((b, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{
+                                    flex: 1,
+                                    height: `${Math.max(12, Math.round((b.count / max) * 100))}%`,
+                                    background: 'var(--accent-crimson)',
+                                    borderRadius: 2,
+                                    opacity: 0.78,
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <h3 className="related-title">Saatlik Gündem Anlık Görüntüleri ({archive.snapshots.length})</h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {[...archive.snapshots].reverse().slice(0, 12).map((snap, idx) => (
+                      <div key={snap.ts || idx} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, background: 'var(--bg-surface)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                          <strong className="tabular" style={{ color: 'var(--ink-strong)' }}>
+                            {formatFullDateTime(Date.parse(snap.ts))}
+                          </strong>
+                          <span>{snap.total} haber · {snap.flashCount} flaş</span>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          {(snap.topHeadlines || []).slice(0, 3).map((h, i) => (
+                            <a
+                              key={h.id || i}
+                              href={isSafeExternalUrl(h.link) ? h.link : '#'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ fontSize: 12.5, color: 'var(--ink)', display: 'flex', justifyContent: 'space-between', gap: 8 }}
+                            >
+                              <span><strong>{h.source}:</strong> {h.title}</span>
+                              <ExternalLink size={11} style={{ flexShrink: 0, color: 'var(--ink-muted)', marginTop: 3 }} />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )
+          ) : (
+          <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 20 }}>
             <div className="brief-stat">
               <strong className="tabular" style={{ color: 'var(--up)' }}>%{stats.cleanPct}</strong>
@@ -164,6 +267,8 @@ export function AnalyticsModal({ open, onClose, articles = [] }) {
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
       </div>
     </div>

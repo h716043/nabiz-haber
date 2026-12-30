@@ -2,21 +2,43 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Trophy } from 'lucide-react';
 import { formatClock } from '../utils/format.js';
 
-export function SuperLigCard({ data }) {
+export function SuperLigCard({ data, league = 'superlig', onLeagueChange }) {
   const [expanded, setExpanded] = useState(false);
 
-  if (!data || (!data.standings?.length && !data.matches?.length)) return null;
+  if (!data || (!data.standings?.length && !data.matches?.length)) {
+    if (!onLeagueChange) return null;
+  }
 
-  const shownStandings = expanded ? data.standings : (data.standings || []).slice(0, 6);
+  const shownStandings = expanded ? (data?.standings || []) : (data?.standings || []).slice(0, 6);
 
   return (
-    <section className="sport-box" aria-label="Süper Lig puan durumu ve maçlar">
-      <div className="sport-head">
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 14, color: 'var(--ink-strong)' }}>
-          <Trophy size={16} color="var(--accent-amber)" />
-          <span>{data.league || 'Süper Lig'} — Puan Durumu & Son Maçlar</span>
+    <section className="sport-box" aria-label="Futbol puan durumu ve maçlar">
+      <div className="sport-head" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 14, color: 'var(--ink-strong)' }}>
+            <Trophy size={16} color="var(--accent-amber)" />
+            <span>{data?.league || 'Süper Lig'} — Puan Durumu & Fikstür</span>
+          </span>
+          {onLeagueChange && (
+            <div className="segmented">
+              <button
+                type="button"
+                className={`seg-btn ${league === 'superlig' ? 'active' : ''}`}
+                onClick={() => onLeagueChange('superlig')}
+              >
+                Süper Lig
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${league === 'ucl' ? 'active' : ''}`}
+                onClick={() => onLeagueChange('ucl')}
+              >
+                Şamp. Ligi
+              </button>
+            </div>
+          )}
         </div>
-        {data.standings?.length > 6 && (
+        {data?.standings?.length > 6 && (
           <button
             type="button"
             className="section-link"
@@ -27,6 +49,18 @@ export function SuperLigCard({ data }) {
           </button>
         )}
       </div>
+
+      {data?.note && (
+        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '6px 14px 0' }}>
+          {data.note}
+        </div>
+      )}
+
+      {(!data?.standings?.length && !data?.matches?.length) && (
+        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '14px' }}>
+          Bu lig için şu an açık puan durumu verisi alınamadı.
+        </div>
+      )}
 
       <div className="sport-grid">
         {shownStandings.length > 0 && (

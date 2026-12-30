@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Clock, ExternalLink, Loader2, Sunrise, X } from 'lucide-react';
+import { Calendar, Clock, ExternalLink, FileText, Loader2, Sunrise, X } from 'lucide-react';
 import { apiUrl } from '../utils/api.js';
 
 function daysUntil(dateStr) {
@@ -13,8 +13,11 @@ function daysUntil(dateStr) {
 }
 
 export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = 'İstanbul' }) {
+  const [tab, setTab] = useState('morning');
   const [data, setData] = useState(null);
+  const [official, setOfficial] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [loadingOfficial, setLoadingOfficial] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -25,6 +28,16 @@ export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = '�
       .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, [open, cityId]);
+
+  useEffect(() => {
+    if (!open || tab !== 'official' || official) return;
+    setLoadingOfficial(true);
+    fetch(apiUrl('/api/official'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setOfficial(d))
+      .catch(() => setOfficial(null))
+      .finally(() => setLoadingOfficial(false));
+  }, [open, tab, official]);
 
   if (!open) return null;
 
@@ -37,10 +50,10 @@ export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = '�
           <div>
             <h2 className="modal-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <Sunrise size={20} color="var(--accent-amber)" />
-              Sabah & Ekonomi Takvimi
+              Sabah, Takvim & Resmi Gazete
             </h2>
             <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-              {cityName} namaz vakitleri, resmi tatiller ve makro tarihler
+              {cityName} namaz vakitleri, tatiller, ekonomi ve Resmi Gazete özeti
             </div>
           </div>
           <button type="button" className="icon-btn square" onClick={onClose} aria-label="Kapat">
@@ -48,8 +61,60 @@ export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = '�
           </button>
         </div>
 
+        <div className="modal-tabs">
+          <button type="button" className={`cat-tab ${tab === 'morning' ? 'active' : ''}`} onClick={() => setTab('morning')}>
+            Sabah & Takvim
+          </button>
+          <button type="button" className={`cat-tab ${tab === 'official' ? 'active' : ''}`} onClick={() => setTab('official')}>
+            <FileText size={13} /> Resmi Gazete & TBMM
+          </button>
+        </div>
+
         <div className="modal-body">
-          {loading ? (
+          {tab === 'official' ? (
+            loadingOfficial ? (
+              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, padding: 28, color: 'var(--ink-muted)' }}>
+                <Loader2 size={16} className="spin" /> Resmi Gazete yükleniyor…
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-strong)' }}>
+                    {official?.issueLabel || 'Güncel Resmi Gazete'}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <a href={official?.pdfUrl || 'https://www.resmigazete.gov.tr/'} target="_blank" rel="noopener noreferrer" className="btn-secondary" style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}>
+                      Tam PDF <ExternalLink size={11} />
+                    </a>
+                    <a href={official?.tbmmUrl || 'https://www.tbmm.gov.tr/yasama/kanun-teklifleri'} target="_blank" rel="noopener noreferrer" className="btn-secondary" style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}>
+                      TBMM <ExternalLink size={11} />
+                    </a>
+                  </div>
+                </div>
+                {official?.items?.length > 0 ? (
+                  <div className="related-list">
+                    {official.items.map((item) => (
+                      <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className="related-item">
+                        <div style={{ minWidth: 0 }}>
+                          <span className="src-pill" style={{ fontSize: 10, marginBottom: 4, display: 'inline-block' }}>
+                            {item.category}{item.isPdf ? ' · PDF' : ''}
+                          </span>
+                          <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-strong)', lineHeight: 1.38 }}>
+                            {item.title}
+                          </div>
+                        </div>
+                        <ExternalLink size={13} color="var(--ink-muted)" style={{ flexShrink: 0 }} />
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                    {official?.error || 'Şu an Resmi Gazete başlıkları alınamadı. Yukarıdaki bağlantılardan doğrudan açabilirsiniz.'}
+                  </p>
+                )}
+              </>
+            )
+          ) : loading ? (
             <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, padding: 28, color: 'var(--ink-muted)' }}>
               <Loader2 size={16} className="spin" /> Bilgiler yükleniyor…
             </div>

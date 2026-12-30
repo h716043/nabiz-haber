@@ -13,6 +13,7 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  Send,
   Share2,
   Sparkles,
   WifiOff,
@@ -55,6 +56,11 @@ export function ReaderDrawer({
   const [compareMode, setCompareMode] = useState('timeline');
   const [aiSummary, setAiSummary] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiChat, setAiChat] = useState([]);
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiAskBusy, setAiAskBusy] = useState(false);
+  const [compareAi, setCompareAi] = useState(null);
+  const [compareAiBusy, setCompareAiBusy] = useState(false);
   const [cardBusy, setCardBusy] = useState(false);
 
   useEffect(() => {
@@ -65,6 +71,11 @@ export function ReaderDrawer({
     setCompareMode('timeline');
     setAiSummary(null);
     setAiLoading(false);
+    setAiChat([]);
+    setAiQuestion('');
+    setAiAskBusy(false);
+    setCompareAi(null);
+    setCompareAiBusy(false);
   }, [article?.id]);
 
   if (!article) return null;
@@ -127,6 +138,62 @@ export function ReaderDrawer({
       onToast?.('Özet bağlantısında hata oluştu.');
     } finally {
       setAiLoading(false);
+    }
+  }
+
+  async function askAi(customQuestion) {
+    const q = String(customQuestion ?? aiQuestion).trim();
+    if (!q || aiAskBusy) return;
+    setAiAskBusy(true);
+    setAiQuestion('');
+    setAiChat((prev) => [...prev, { role: 'user', text: q }]);
+    try {
+      const bodyText = fullData?.blocks?.length
+        ? fullData.blocks.slice(0, 24).map((b) => b.text).join(' ')
+        : article.summary || article.title;
+      const res = await fetch(apiUrl('/api/ai-ask'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: article.title, text: bodyText, question: q }),
+      });
+      const data = await res.json();
+      setAiChat((prev) => [
+        ...prev,
+        {
+          role: 'ai',
+          text: data.answer || data.error || 'Yanıt alınamadı.',
+          provider: data.provider || '',
+        },
+      ]);
+    } catch {
+      setAiChat((prev) => [...prev, { role: 'ai', text: 'Bağlantı hatası oluştu.' }]);
+    } finally {
+      setAiAskBusy(false);
+    }
+  }
+
+  async function runCompareAi(allCoverage) {
+    if (compareAiBusy || !allCoverage?.length) return;
+    setCompareAiBusy(true);
+    try {
+      const res = await fetch(apiUrl('/api/ai-compare'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: allCoverage.slice(0, 6).map((c) => ({
+            source: c.source,
+            title: c.title,
+            summary: c.summary || '',
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.analysis) setCompareAi(data);
+      else onToast?.(data.error || 'Çerçeve analizi oluşturulamadı.');
+    } catch {
+      onToast?.('Analiz bağlantısında hata oluştu.');
+    } finally {
+      setCompareAiBusy(false);
     }
   }
 
@@ -434,10 +501,10 @@ export function ReaderDrawer({
                     style={{ height: 34, padding: '0 11px', fontSize: 12 }}
                     onClick={generateAiSummary}
                     disabled={aiLoading}
-                    title="3 maddelik AI özeti oluştur"
+                    title={article.lang === 'en' ? 'Türkçe 3 maddelik AI özeti / çevirisi oluştur' : '3 maddelik AI özeti oluştur'}
                   >
                     {aiLoading ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
-                    AI Özet
+                    {article.lang === 'en' ? 'TR Özet / Çeviri' : 'AI Özet'}
                   </button>
                 )}
                 {safeLink && (
@@ -477,6 +544,68 @@ export function ReaderDrawer({
                 )}
               </div>
             )}
+
+            <div className="ai-chat-box">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--ink-strong)' }}>
+                  <Sparkles size={13} color="var(--accent-navy)" /> Bu Haberi Sor (AI Asistan)
+                </span>
+              </div>
+              <div className="chip-list" style={{ marginTop: 0, marginBottom: 8 }}>
+                {[
+                  'Beni nasıl etkiler?',
+                  'Terimleri sade anlat',
+                  'Öne çıkan rakamlar?',
+                ].map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="kw-preset"
+                    style={{ fontSize: 11 }}
+                    disabled={aiAskBusy}
+                    onClick={() => askAi(prompt)}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+              {aiChat.length > 0 && (
+                <div className="ai-chat-log">
+                  {aiChat.map((msg, idx) => (
+                    <div key={idx} className={`ai-chat-msg ${msg.role}`}>
+                      <div style={{ whiteSpace: 'pre-wrap' }}>{msg.text}</div>
+                      {msg.provider && (
+                        <div style={{ fontSize: 10, opacity: 0.65, marginTop: 3 }}>{msg.provider}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  askAi();
+                }}
+                style={{ display: 'flex', gap: 6 }}
+              >
+                <input
+                  type="text"
+                  className="text-input"
+                  style={{ height: 34, fontSize: 12.5 }}
+                  placeholder="Haberle ilgili bir soru yaz…"
+                  value={aiQuestion}
+                  onChange={(e) => setAiQuestion(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  style={{ height: 34, padding: '0 12px', fontSize: 12 }}
+                  disabled={aiAskBusy || !aiQuestion.trim()}
+                >
+                  {aiAskBusy ? <Loader2 size={13} className="spin" /> : <Send size={13} />}
+                </button>
+              </form>
+            </div>
 
             {fullError && (
               <div
@@ -527,23 +656,47 @@ export function ReaderDrawer({
                   <h3 className="related-title" style={{ margin: 0 }}>
                     Çift Perspektif · {allCoverage.length} Kaynak
                   </h3>
-                  <div className="segmented">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <button
                       type="button"
-                      className={`seg-btn ${compareMode === 'timeline' ? 'active' : ''}`}
-                      onClick={() => setCompareMode('timeline')}
+                      className="btn-secondary"
+                      style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                      disabled={compareAiBusy}
+                      onClick={() => runCompareAi(allCoverage)}
                     >
-                      <Clock size={12} /> Zaman Çizelgesi
+                      {compareAiBusy ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+                      AI Çerçeve Analizi
                     </button>
-                    <button
-                      type="button"
-                      className={`seg-btn ${compareMode === 'side' ? 'active' : ''}`}
-                      onClick={() => setCompareMode('side')}
-                    >
-                      <Columns2 size={12} /> Yan Yana
-                    </button>
+                    <div className="segmented">
+                      <button
+                        type="button"
+                        className={`seg-btn ${compareMode === 'timeline' ? 'active' : ''}`}
+                        onClick={() => setCompareMode('timeline')}
+                      >
+                        <Clock size={12} /> Zaman Çizelgesi
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${compareMode === 'side' ? 'active' : ''}`}
+                        onClick={() => setCompareMode('side')}
+                      >
+                        <Columns2 size={12} /> Yan Yana
+                      </button>
+                    </div>
                   </div>
                 </div>
+
+                {compareAi && (
+                  <div className="ai-summary-card" style={{ marginTop: 0, marginBottom: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <strong style={{ fontSize: 12, color: 'var(--accent-navy)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Sparkles size={13} /> Kaynak Çerçeve & Vurgu Analizi
+                      </strong>
+                      <span className="src-pill" style={{ fontSize: 10 }}>{compareAi.provider}</span>
+                    </div>
+                    <div style={{ fontSize: 13, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{compareAi.analysis}</div>
+                  </div>
+                )}
 
                 {compareMode === 'timeline' ? (
                   <div className="related-list">
