@@ -10,6 +10,12 @@
       "enabled": true
     }
   },
+  "ai": {
+    "binding": "AI"
+  },
+  "vars": {
+    "VAPID_PUBLIC_KEY": "BEZ7_vDcai8yVqk6BggNITeoc76L8p92TwEFcCmuLbG7QINdBxemrQhKKL8LMzBcKGqDnLwo1orlRRqktQWf5Bk"
+  },
   "kv_namespaces": [
     {
       "binding": "NABIZ_CACHE",

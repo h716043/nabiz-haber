@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { formatMarketPrice, formatPercent } from '../utils/format.js';
+import { apiUrl } from '../utils/api.js';
 
 function Sparkline({ points = [], positive = true }) {
   if (points.length < 2) return null;
@@ -56,7 +57,7 @@ export function MarketsModal({ open, onClose, markets, selectedId = 'USD' }) {
       return;
     }
     setLoadingHist(true);
-    fetch(`/api/market-history?id=${encodeURIComponent(activeItem.id)}&days=${days}`)
+    fetch(apiUrl(`/api/market-history?id=${encodeURIComponent(activeItem.id)}&days=${days}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setHistory(d))
       .catch(() => setHistory(null))

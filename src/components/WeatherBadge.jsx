@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Cloud, CloudLightning, CloudRain, CloudSnow, Sun } from 'lucide-react';
+import { apiUrl } from '../utils/api.js';
 
 export const TR_CITIES = [
   { id: 'istanbul', name: 'İstanbul', lat: 41.0082, lon: 28.9784 },
@@ -34,7 +35,7 @@ export function WeatherBadge({ cityId, onCityChange }) {
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/weather?city=${encodeURIComponent(cityId || 'istanbul')}`)
+    fetch(apiUrl(`/api/weather?city=${encodeURIComponent(cityId || 'istanbul')}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (active && d && typeof d.temp === 'number') setWeather(d);

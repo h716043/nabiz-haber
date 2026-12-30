@@ -5,6 +5,7 @@ import { normalizeTr, clusterArticles, computeFlashMeta, deduplicateArticles } f
 import { isPrivateIp, sanitizeHttpUrl, validateExternalUrl } from '../server/security.js';
 import { extractArticleFromHtml } from '../server/reader.js';
 import { extractTrendingTopics } from '../shared/newsCore.js';
+import { analyzeNoise } from '../shared/noiseFilter.js';
 
 test('decodeEntities decodes hex, decimal, and named entities including Turkish chars', () => {
   assert.equal(decodeEntities('18:26:06 &#x2B;0300'), '18:26:06 +0300');
@@ -241,4 +242,12 @@ test('extractTrendingTopics extracts top repeated meaningful topics', () => {
   assert.ok(trends.length >= 1);
   assert.equal(trends[0].term.toLocaleLowerCase('tr-TR'), 'faiz');
   assert.equal(trends[0].count, 4);
+});
+
+test('analyzeNoise flags official notices, SEO greetings, and clickbait while keeping real news', () => {
+  assert.equal(analyzeNoise({ title: 'FETHİYE BELEDİYE BAŞKANLIĞI', summary: '' }).type, 'ilan');
+  assert.equal(analyzeNoise({ title: 'İZMİR 1. ASLİYE TİCARET MAHKEMESİ', summary: '' }).type, 'ilan');
+  assert.equal(analyzeNoise({ title: 'Dualı ve dini yeni yıl mesajları 2027' }).type, 'seo');
+  assert.equal(analyzeNoise({ title: 'Şok karar belli oldu! İşte o isim...' }).type, 'clickbait');
+  assert.equal(analyzeNoise({ title: 'Merkez Bankası faiz kararını açıkladı' }).isNoise, false);
 });

@@ -11,6 +11,9 @@ import { safeFetch } from './security.js';
 import { fetchCityWeather } from '../shared/weather.js';
 import { fetchTurkeyEarthquakes } from '../shared/earthquakes.js';
 import { fetchMarketHistory } from '../shared/marketHistory.js';
+import { fetchSuperLig } from '../shared/sports.js';
+import { fetchMorningInfo } from '../shared/morning.js';
+import { analyzeNoise } from '../shared/noiseFilter.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -185,6 +188,50 @@ app.get('/api/market-history', async (req, res) => {
   } catch (err) {
     res.status(502).json({ error: err.message, points: [] });
   }
+});
+
+let sportsCache = null;
+let sportsTs = 0;
+app.get('/api/sports', async (req, res) => {
+  if (sportsCache && Date.now() - sportsTs < 300_000) return res.json(sportsCache);
+  const data = await fetchSuperLig();
+  if (data.standings.length > 0 || data.matches.length > 0) {
+    sportsCache = data;
+    sportsTs = Date.now();
+  }
+  res.json(data);
+});
+
+const morningCache = new Map();
+app.get('/api/morning', async (req, res) => {
+  const city = String(req.query.city || 'istanbul').toLowerCase();
+  const cached = morningCache.get(city);
+  if (cached && Date.now() - cached.ts < 30 * 60_000) return res.json(cached.data);
+  const data = await fetchMorningInfo(city);
+  morningCache.set(city, { ts: Date.now(), data });
+  res.json(data);
+});
+
+app.post('/api/summarize', (req, res) => {
+  const title = String(req.body?.title || '').slice(0, 300);
+  const text = String(req.body?.text || '').slice(0, 4000);
+  const sentences = text
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 30 && s.length <= 260);
+  const bullets = sentences.slice(0, 3);
+  if (!bullets.length && title) bullets.push(title);
+  const noise = analyzeNoise({ title, summary: text });
+  res.json({
+    bullets,
+    whyItMatters: sentences[3] || 'Gelişme birden fazla kaynak tarafından yakından izleniyor.',
+    tone: noise.isNoise ? noise.label : 'Bilgilendirici',
+    provider: 'Yerel Özet',
+  });
+});
+
+app.get('/api/push/public-key', (req, res) => {
+  res.json({ publicKey: '' });
 });
 
 let lastManualRefresh = 0;

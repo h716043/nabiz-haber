@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nabiz-shell-v1';
+const CACHE_NAME = 'nabiz-shell-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -19,11 +19,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-
-  // Never cache live API endpoints inside service worker
   if (url.pathname.startsWith('/api/')) return;
 
-  // Navigation & HTML: always network-first so updates land immediately
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
     event.respondWith(
       fetch(req)
@@ -37,7 +34,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Hashed static assets: cache-first
   if (url.pathname.startsWith('/assets/') || /\.(png|svg|ico|webmanifest)$/.test(url.pathname)) {
     event.respondWith(
       caches.match(req).then((cached) => {
@@ -52,4 +48,44 @@ self.addEventListener('fetch', (event) => {
       })
     );
   }
+});
+
+// Real Background Web Push notifications (lock-screen alerts even when tab is closed)
+self.addEventListener('push', (event) => {
+  let payload = { title: 'NABIZ Son Dakika', body: 'Yeni bir gelişme var.', url: '/' };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    }
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title || 'NABIZ', {
+      body: payload.body || '',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      data: { url: payload.url || '/' },
+      tag: payload.tag || 'nabiz-push',
+      renotify: true,
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = event.notification.data?.url || '/';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ('focus' in client) {
+          client.focus();
+          return;
+        }
+      }
+      if (clients.openWindow) return clients.openWindow(targetUrl);
+    })
+  );
 });

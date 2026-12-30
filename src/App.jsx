@@ -15,10 +15,16 @@ import { EarthquakeModal, EarthquakeStrip } from './components/EarthquakeStrip.j
 import { MarketsModal } from './components/MarketsModal.jsx';
 import { DailyBriefModal } from './components/DailyBriefModal.jsx';
 import { LiveTvModal } from './components/LiveTvModal.jsx';
+import { NewsWallModal } from './components/NewsWallModal.jsx';
+import { AnalyticsModal } from './components/AnalyticsModal.jsx';
+import { MorningModal } from './components/MorningModal.jsx';
+import { SuperLigCard } from './components/SuperLigCard.jsx';
 import { TR_CITIES } from './components/WeatherBadge.jsx';
 import { useSpeechRadio } from './hooks/useSpeechRadio.js';
 import { useLocalStorage } from './hooks/useLocalStorage.js';
 import { extractTrendingTopics, processRawItems } from '../shared/newsCore.js';
+import { analyzeNoise } from '../shared/noiseFilter.js';
+import { apiUrl, isNativeApp } from './utils/api.js';
 import {
   findMatchingKeywords,
   getCategoryLabel,
@@ -44,6 +50,7 @@ export default function App() {
   const [offlineArticles, setOfflineArticles] = useLocalStorage('nabiz_offline_articles', {});
   const [bookmarkTags, setBookmarkTags] = useLocalStorage('nabiz_bookmark_tags', {});
   const [categoryStats, setCategoryStats] = useLocalStorage('nabiz_cat_stats', {});
+  const [hideNoise, setHideNoise] = useLocalStorage('nabiz_hide_noise', true);
   const [savedFolder, setSavedFolder] = useState('tumu');
 
   // Navigation & filters
@@ -70,6 +77,7 @@ export default function App() {
   const [totalFeeds, setTotalFeeds] = useState(0);
   const [markets, setMarkets] = useState(null);
   const [earthquakes, setEarthquakes] = useState(null);
+  const [sports, setSports] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -83,6 +91,11 @@ export default function App() {
   const [quakeModalOpen, setQuakeModalOpen] = useState(false);
   const [briefModalOpen, setBriefModalOpen] = useState(false);
   const [liveTvModalOpen, setLiveTvModalOpen] = useState(false);
+  const [wallModalOpen, setWallModalOpen] = useState(false);
+  const [analyticsModalOpen, setAnalyticsModalOpen] = useState(false);
+  const [morningModalOpen, setMorningModalOpen] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [toast, setToast] = useState('');
 
   const radio = useSpeechRadio();
@@ -168,7 +181,7 @@ export default function App() {
 
   const fetchMeta = useCallback(async () => {
     try {
-      const res = await fetch('/api/meta');
+      const res = await fetch(apiUrl('/api/meta'));
       if (res.ok) {
         const data = await res.json();
         runtimeRef.current = data.runtime || 'node';
@@ -186,7 +199,7 @@ export default function App() {
 
   const fetchMarkets = useCallback(async (force = false) => {
     try {
-      const res = await fetch(`/api/markets${force ? '?force=true' : ''}`);
+      const res = await fetch(apiUrl(`/api/markets${force ? '?force=true' : ''}`));
       if (res.ok) setMarkets(await res.json());
     } catch {
       // silent
@@ -195,8 +208,17 @@ export default function App() {
 
   const fetchEarthquakes = useCallback(async () => {
     try {
-      const res = await fetch('/api/earthquakes');
+      const res = await fetch(apiUrl('/api/earthquakes'));
       if (res.ok) setEarthquakes(await res.json());
+    } catch {
+      // silent
+    }
+  }, []);
+
+  const fetchSports = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl('/api/sports'));
+      if (res.ok) setSports(await res.json());
     } catch {
       // silent
     }
@@ -208,7 +230,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await fetch('/api/custom-feeds', {
+      const res = await fetch(apiUrl('/api/custom-feeds'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ feeds: feedsToLoad }),
@@ -260,7 +282,7 @@ export default function App() {
         // Fast single KV snapshot path on cold load when not forcing refresh
         if (!force) {
           try {
-            const snapRes = await fetch('/api/snapshot');
+            const snapRes = await fetch(apiUrl('/api/snapshot'));
             if (snapRes.ok) {
               const snap = await snapRes.json();
               if (snap.warm && snap.batches?.length === 3) {
@@ -278,7 +300,7 @@ export default function App() {
         const batchNames = batchesRef.current;
         const responses = await Promise.allSettled(
           batchNames.map((name) =>
-            fetch(`/api/batch?name=${encodeURIComponent(name)}${force ? '&force=true' : ''}`).then((r) => {
+            fetch(apiUrl(`/api/batch?name=${encodeURIComponent(name)}${force ? '&force=true' : ''}`)).then((r) => {
               if (!r.ok) throw new Error(`HTTP ${r.status}`);
               return r.json();
             })
@@ -292,7 +314,7 @@ export default function App() {
         return result;
       }
 
-      const res = await fetch('/api/news?category=tumu&limit=200');
+      const res = await fetch(apiUrl('/api/news?category=tumu&limit=200'));
       if (!res.ok) throw new Error('API yanıt vermedi');
       const data = await res.json();
       setOverviewItems(data.items || []);
@@ -328,7 +350,7 @@ export default function App() {
     });
     if (debouncedQuery.trim()) params.set('q', debouncedQuery.trim());
     try {
-      const res = await fetch(`/api/news?${params.toString()}`);
+      const res = await fetch(apiUrl(`/api/news?${params.toString()}`));
       if (!res.ok) return;
       const data = await res.json();
       setFeedItems(data.items || []);
@@ -350,9 +372,10 @@ export default function App() {
       fetchOverview();
       fetchMarkets();
       fetchEarthquakes();
+      fetchSports();
     })();
     return () => { active = false; };
-  }, [fetchMeta, fetchOverview, fetchMarkets, fetchEarthquakes]);
+  }, [fetchMeta, fetchOverview, fetchMarkets, fetchEarthquakes, fetchSports]);
 
   // Fetch custom RSS feeds whenever list changes
   useEffect(() => {
@@ -394,9 +417,18 @@ export default function App() {
     [notificationsEnabled, keywords]
   );
 
+  // Check existing Web Push subscription on load
+  useEffect(() => {
+    if (isNativeApp() || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.ready
+      .then((reg) => reg.pushManager?.getSubscription?.())
+      .then((sub) => setPushSubscribed(Boolean(sub)))
+      .catch(() => {});
+  }, []);
+
   // Live SSE pulse stream (Node runtime only; wait until meta resolves so Cloudflare never opens EventSource)
   useEffect(() => {
-    if (meta.runtime !== 'node') return;
+    if (meta.runtime !== 'node' || isNativeApp()) return;
     let es;
     try {
       es = new EventSource('/api/stream');
@@ -424,7 +456,7 @@ export default function App() {
     async ({ silent = false } = {}) => {
       setIsRefreshing(true);
       try {
-        await fetch('/api/refresh', { method: 'POST' });
+        await fetch(apiUrl('/api/refresh'), { method: 'POST' });
         const fresh = await fetchOverview({ silent: true, force: runtimeRef.current === 'cloudflare' });
         await fetchCategoryFeed();
         await fetchMarkets(true);
@@ -459,12 +491,25 @@ export default function App() {
     showToast('En yeni haberler yüklendi.');
   }, [fetchOverview, fetchCategoryFeed, showToast]);
 
-  // Combined overview + custom items for counts, ticker, spotlights
+  // Combined overview + custom items for counts, ticker, spotlights + noise metadata
+  const noiseStats = useMemo(() => {
+    let hidden = 0;
+    const raw = [...overviewItems, ...customItems].filter((a) => !disabledSet.has(a.source));
+    for (const a of raw) {
+      if (analyzeNoise(a).isNoise) hidden += 1;
+    }
+    return { hidden };
+  }, [overviewItems, customItems, disabledSet]);
+
   const mergedOverview = useMemo(() => {
-    const active = [...overviewItems, ...customItems].filter((a) => !disabledSet.has(a.source));
+    const active = [...overviewItems, ...customItems].filter((a) => {
+      if (disabledSet.has(a.source)) return false;
+      if (hideNoise && analyzeNoise(a).isNoise) return false;
+      return true;
+    });
     active.sort((a, b) => b.publishedAt - a.publishedAt);
     return active;
-  }, [overviewItems, customItems, disabledSet]);
+  }, [overviewItems, customItems, disabledSet, hideNoise]);
 
   const watchMatches = useMemo(() => {
     if (!keywords.length) return [];
@@ -571,6 +616,7 @@ export default function App() {
     // Apply client-side source disable/selection, unread, and search on local tabs
     let list = base.filter((a) => {
       if (activeCategory !== 'kaydedilenler' && disabledSet.has(a.source)) return false;
+      if (activeCategory !== 'kaydedilenler' && hideNoise && analyzeNoise(a).isNoise) return false;
       if (selectedSources.length > 0) {
         const matchesSrc =
           selectedSources.includes(a.source) ||
@@ -618,6 +664,7 @@ export default function App() {
     feedItems,
     customItems,
     disabledSet,
+    hideNoise,
     selectedSources,
     unreadOnly,
     readIds,
@@ -745,6 +792,9 @@ export default function App() {
 
       if (e.key === 'Escape') {
         if (readerArticle) setReaderArticle(null);
+        else if (wallModalOpen) setWallModalOpen(false);
+        else if (analyticsModalOpen) setAnalyticsModalOpen(false);
+        else if (morningModalOpen) setMorningModalOpen(false);
         else if (sourcesModalOpen) setSourcesModalOpen(false);
         else if (keywordsModalOpen) setKeywordsModalOpen(false);
         return;
@@ -773,6 +823,9 @@ export default function App() {
     readerIndex,
     sourcesModalOpen,
     keywordsModalOpen,
+    wallModalOpen,
+    analyticsModalOpen,
+    morningModalOpen,
     filteredArticles,
     handleManualRefresh,
     openArticle,
@@ -817,6 +870,69 @@ export default function App() {
       showToast('Takip kelimesi bildirimleri açıldı.');
     } else {
       showToast('Bildirim izni verilmedi.');
+    }
+  };
+
+  const handleTogglePush = async () => {
+    if (isNativeApp()) {
+      showToast('Web Push tarayıcıda kullanılabilir.');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      showToast('Bu tarayıcı arka plan push bildirimini desteklemiyor.');
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const existing = await reg.pushManager.getSubscription();
+      if (existing) {
+        await fetch(apiUrl('/api/push/subscribe'), {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: existing.endpoint }),
+        }).catch(() => {});
+        await existing.unsubscribe();
+        setPushSubscribed(false);
+        showToast('Arka plan deprem bildirimleri kapatıldı.');
+        return;
+      }
+
+      const keyRes = await fetch(apiUrl('/api/push/public-key'));
+      const { publicKey } = await keyRes.json();
+      if (!publicKey) {
+        showToast('Bu sunucuda arka plan push anahtarı yapılandırılmamış.');
+        return;
+      }
+
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        showToast('Bildirim izni verilmedi.');
+        return;
+      }
+
+      const padding = '='.repeat((4 - (publicKey.length % 4)) % 4);
+      const b64 = (publicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(b64);
+      const keyBytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) keyBytes[i] = raw.charCodeAt(i);
+
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: keyBytes,
+      });
+      const saveRes = await fetch(apiUrl('/api/push/subscribe'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      if (!saveRes.ok) throw new Error('Abonelik kaydedilemedi');
+      setPushSubscribed(true);
+      showToast('Arka plan deprem uyarıları (M4.5+) açıldı!');
+    } catch (err) {
+      showToast(err?.message || 'Push aboneliği sırasında hata oluştu.');
+    } finally {
+      setPushBusy(false);
     }
   };
 
@@ -895,6 +1011,9 @@ export default function App() {
         onOpenBrief={() => setBriefModalOpen(true)}
         onStartRadio={() => handleStartRadio(breakingTickerItems, 'Son Dakika Radyo')}
         onOpenLiveTv={() => setLiveTvModalOpen(true)}
+        onOpenWall={() => setWallModalOpen(true)}
+        onOpenAnalytics={() => setAnalyticsModalOpen(true)}
+        onOpenMorning={() => setMorningModalOpen(true)}
       />
 
       <BreakingTicker items={breakingTickerItems} onSelectArticle={openArticle} />
@@ -917,6 +1036,15 @@ export default function App() {
         onViewModeChange={setViewMode}
         unreadOnly={unreadOnly}
         onToggleUnreadOnly={() => setUnreadOnly((u) => !u)}
+        hideNoise={hideNoise}
+        onToggleHideNoise={() => {
+          setHideNoise((h) => {
+            const next = !h;
+            showToast(next ? 'Resmi ilan ve tık tuzağı haberler gizlendi.' : 'Tüm haberler gösteriliyor.');
+            return next;
+          });
+        }}
+        noiseHiddenCount={hideNoise ? noiseStats.hidden : 0}
         sources={allSourcesList}
         selectedSources={selectedSources}
         onToggleSelectedSource={toggleSelectedSource}
@@ -934,6 +1062,9 @@ export default function App() {
         onStartRadio={() => handleStartRadio(breakingTickerItems, 'Son Dakika Radyo')}
         onOpenLiveTv={() => setLiveTvModalOpen(true)}
         onOpenQuakes={() => setQuakeModalOpen(true)}
+        onOpenWall={() => setWallModalOpen(true)}
+        onOpenAnalytics={() => setAnalyticsModalOpen(true)}
+        onOpenMorning={() => setMorningModalOpen(true)}
       />
 
       {pendingNewCount > 0 && (
@@ -1077,6 +1208,8 @@ export default function App() {
               </div>
             </div>
           )}
+
+          {activeCategory === 'spor' && <SuperLigCard data={sports} />}
 
           {loading ? (
             <NewsSkeleton />
@@ -1261,6 +1394,9 @@ export default function App() {
         onRemoveKeyword={(kw) => setKeywords((prev) => prev.filter((k) => k !== kw))}
         notificationsEnabled={notificationsEnabled}
         onToggleNotifications={handleToggleNotifications}
+        pushSubscribed={pushSubscribed}
+        pushBusy={pushBusy}
+        onTogglePush={handleTogglePush}
       />
 
       <MobileBottomNav
@@ -1318,6 +1454,28 @@ export default function App() {
       <LiveTvModal
         open={liveTvModalOpen}
         onClose={() => setLiveTvModalOpen(false)}
+      />
+
+      <NewsWallModal
+        open={wallModalOpen}
+        onClose={() => setWallModalOpen(false)}
+        articles={mergedOverview}
+        markets={markets}
+        earthquakes={earthquakes}
+        onOpenArticle={openArticle}
+      />
+
+      <AnalyticsModal
+        open={analyticsModalOpen}
+        onClose={() => setAnalyticsModalOpen(false)}
+        articles={[...overviewItems, ...customItems].filter((a) => !disabledSet.has(a.source))}
+      />
+
+      <MorningModal
+        open={morningModalOpen}
+        onClose={() => setMorningModalOpen(false)}
+        cityId={weatherCity}
+        cityName={activeCityObj.name}
       />
 
       <RadioPlayer radio={radio} />

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NABIZ Haber</string>
+    <string name="title_activity_main">NABIZ Haber</string>
+    <string name="package_name">com.yildizhanpos.nabiz</string>
+    <string name="custom_url_scheme">com.yildizhanpos.nabiz</string>
+</resources>

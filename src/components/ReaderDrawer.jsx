@@ -10,13 +10,17 @@ import {
   ExternalLink,
   FileText,
   Headphones,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Share2,
+  Sparkles,
   WifiOff,
   X,
   Zap,
 } from 'lucide-react';
+import { apiUrl } from '../utils/api.js';
+import { shareOrDownloadNewsCard } from '../utils/shareCard.js';
 import {
   formatClock,
   formatFullDateTime,
@@ -49,6 +53,9 @@ export function ReaderDrawer({
   const [fullError, setFullError] = useState('');
   const [readProgress, setReadProgress] = useState(0);
   const [compareMode, setCompareMode] = useState('timeline');
+  const [aiSummary, setAiSummary] = useState(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [cardBusy, setCardBusy] = useState(false);
 
   useEffect(() => {
     setFullData(offlineEntry || null);
@@ -56,6 +63,8 @@ export function ReaderDrawer({
     setLoadingFull(false);
     setReadProgress(0);
     setCompareMode('timeline');
+    setAiSummary(null);
+    setAiLoading(false);
   }, [article?.id]);
 
   if (!article) return null;
@@ -67,7 +76,7 @@ export function ReaderDrawer({
     setLoadingFull(true);
     setFullError('');
     try {
-      const res = await fetch(`/api/article?url=${encodeURIComponent(safeLink)}`);
+      const res = await fetch(apiUrl(`/api/article?url=${encodeURIComponent(safeLink)}`));
       const data = await res.json();
       if (!res.ok || !data.extractedOk) {
         setFullError(
@@ -94,6 +103,43 @@ export function ReaderDrawer({
       onToast?.('Haber bağlantısı kopyalandı.');
     } catch {
       onToast?.('Bağlantı kopyalanamadı.');
+    }
+  }
+
+  async function generateAiSummary() {
+    setAiLoading(true);
+    try {
+      const bodyText = fullData?.blocks?.length
+        ? fullData.blocks.slice(0, 20).map((b) => b.text).join(' ')
+        : article.summary || article.title;
+      const res = await fetch(apiUrl('/api/summarize'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: article.title, text: bodyText }),
+      });
+      const data = await res.json();
+      if (res.ok && data.bullets?.length) {
+        setAiSummary(data);
+      } else {
+        onToast?.(data.error || 'Özet oluşturulamadı.');
+      }
+    } catch {
+      onToast?.('Özet bağlantısında hata oluştu.');
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  async function handleShareCard() {
+    setCardBusy(true);
+    try {
+      const res = await shareOrDownloadNewsCard(article);
+      if (res === 'downloaded') onToast?.('Gazete kupürü PNG olarak indirildi.');
+      else if (res === 'shared') onToast?.('Gazete kupürü paylaşıldı.');
+    } catch {
+      onToast?.('Kupür görseli oluşturulamadı.');
+    } finally {
+      setCardBusy(false);
     }
   }
 
@@ -193,6 +239,16 @@ export function ReaderDrawer({
               aria-label="Kaydet"
             >
               <Bookmark size={15} fill={isSaved ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn square"
+              onClick={handleShareCard}
+              disabled={cardBusy}
+              title="Gazete kupürü görseli indir / paylaş (PNG)"
+              aria-label="Kupür PNG"
+            >
+              {cardBusy ? <Loader2 size={14} className="spin" /> : <ImageIcon size={15} />}
             </button>
             <button
               type="button"
@@ -371,6 +427,19 @@ export function ReaderDrawer({
                     Kaydet
                   </button>
                 )}
+                {!aiSummary && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ height: 34, padding: '0 11px', fontSize: 12 }}
+                    onClick={generateAiSummary}
+                    disabled={aiLoading}
+                    title="3 maddelik AI özeti oluştur"
+                  >
+                    {aiLoading ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+                    AI Özet
+                  </button>
+                )}
                 {safeLink && (
                   <a
                     href={safeLink}
@@ -385,6 +454,29 @@ export function ReaderDrawer({
                 )}
               </div>
             </div>
+
+            {aiSummary && (
+              <div className="ai-summary-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5, color: 'var(--accent-navy)' }}>
+                    <Sparkles size={14} /> 3 Maddede Özet
+                  </span>
+                  <span className="src-pill" style={{ fontSize: 10 }}>
+                    {aiSummary.tone} · {aiSummary.provider}
+                  </span>
+                </div>
+                <ul style={{ margin: '0 0 8px', paddingLeft: 18, fontSize: 13.5, lineHeight: 1.5 }}>
+                  {aiSummary.bullets.map((b, i) => (
+                    <li key={i} style={{ marginBottom: 4 }}>{b}</li>
+                  ))}
+                </ul>
+                {aiSummary.whyItMatters && (
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', borderTop: '1px solid var(--border)', paddingTop: 7 }}>
+                    <strong style={{ color: 'var(--ink-strong)' }}>Neden önemli?</strong> {aiSummary.whyItMatters}
+                  </div>
+                )}
+              </div>
+            )}
 
             {fullError && (
               <div

@@ -1,0 +1,12 @@
+{
+  "appId": "com.yildizhanpos.nabiz",
+  "appName": "NABIZ Haber",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "backgroundColor": "#F6F4EE"
+  }
+}

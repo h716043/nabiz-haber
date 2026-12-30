@@ -10,6 +10,7 @@ import {
   List,
   MapPin,
   Newspaper,
+  ShieldCheck,
   Sparkles,
   Zap,
 } from 'lucide-react';
@@ -44,6 +45,9 @@ export function NavAndFilters({
   onViewModeChange,
   unreadOnly,
   onToggleUnreadOnly,
+  hideNoise,
+  onToggleHideNoise,
+  noiseHiddenCount = 0,
   sources = [],
   selectedSources = [],
   onToggleSelectedSource,
@@ -57,6 +61,9 @@ export function NavAndFilters({
   onStartRadio,
   onOpenLiveTv,
   onOpenQuakes,
+  onOpenWall,
+  onOpenAnalytics,
+  onOpenMorning,
 }) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const popRef = useRef(null);
@@ -213,6 +220,16 @@ export function NavAndFilters({
               <EyeOff size={13} />
               <span>Okunmamış</span>
             </button>
+
+            <button
+              type="button"
+              className={`filter-pill-btn ${hideNoise ? 'active' : ''}`}
+              onClick={onToggleHideNoise}
+              title="Resmi ilan, SEO liste/mesaj ve tık tuzağı başlıklarını gizle"
+            >
+              <ShieldCheck size={13} />
+              <span>Temiz{noiseHiddenCount > 0 ? ` (${noiseHiddenCount})` : ''}</span>
+            </button>
           </div>
 
           <div className="filter-group">
@@ -271,6 +288,21 @@ export function NavAndFilters({
             {onOpenQuakes && (
               <button type="button" className="trend-pill show-xs-only" onClick={onOpenQuakes}>
                 Depremler
+              </button>
+            )}
+            {onOpenWall && (
+              <button type="button" className="trend-pill show-xs-only" onClick={onOpenWall}>
+                Duvar
+              </button>
+            )}
+            {onOpenAnalytics && (
+              <button type="button" className="trend-pill show-xs-only" onClick={onOpenAnalytics}>
+                Analiz
+              </button>
+            )}
+            {onOpenMorning && (
+              <button type="button" className="trend-pill show-xs-only" onClick={onOpenMorning}>
+                Sabah
               </button>
             )}
             {trendingTopics.length > 0 && <span className="trending-label">Gündem:</span>}

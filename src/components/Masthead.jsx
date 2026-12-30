@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Bell,
   Bookmark,
   Contrast,
   Flame,
   Headphones,
+  Monitor,
   Moon,
   RefreshCw,
   Search,
   Settings2,
   Sun,
+  Sunrise,
   Tv,
   Volume2,
   VolumeX,
@@ -53,6 +56,9 @@ export function Masthead({
   onOpenBrief,
   onStartRadio,
   onOpenLiveTv,
+  onOpenWall,
+  onOpenAnalytics,
+  onOpenMorning,
 }) {
   const [now, setNow] = useState(() => new Date());
 
@@ -198,6 +204,36 @@ export function Masthead({
               aria-label="Canlı yayınlar"
             >
               <Tv size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn square hide-xs"
+              onClick={onOpenWall}
+              title="Tam ekran haber duvarı"
+              aria-label="Haber duvarı"
+            >
+              <Monitor size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn square hide-xs"
+              onClick={onOpenAnalytics}
+              title="Gündem ve medya analizi"
+              aria-label="Medya analizi"
+            >
+              <BarChart3 size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn square hide-xs"
+              onClick={onOpenMorning}
+              title="Sabah özeti, namaz vakitleri ve ekonomi takvimi"
+              aria-label="Sabah paneli"
+            >
+              <Sunrise size={15} />
             </button>
 
             <button

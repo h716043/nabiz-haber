@@ -27,6 +27,9 @@ export function KeywordsModal({
   onRemoveKeyword,
   notificationsEnabled,
   onToggleNotifications,
+  pushSubscribed = false,
+  pushBusy = false,
+  onTogglePush,
 }) {
   const [input, setInput] = useState('');
 
@@ -137,7 +140,7 @@ export function KeywordsModal({
                 Masaüstü Flaş Bildirimleri
               </div>
               <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                Takip ettiğin kelimelerle yeni haber geldiğinde tarayıcı bildirimi göster.
+                Sekme açıkken takip ettiğin kelimelerle yeni haber geldiğinde bildir.
               </div>
             </div>
             <button
@@ -149,6 +152,38 @@ export function KeywordsModal({
               {notificationsEnabled ? 'Açık' : 'Aç'}
             </button>
           </div>
+
+          {onTogglePush && (
+            <div
+              style={{
+                marginTop: 14,
+                paddingTop: 14,
+                borderTop: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-strong)' }}>
+                  Arka Plan Deprem Push (M4.5+)
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                  Tarayıcı kapalıyken bile büyük Türkiye depremlerinde kilit ekranı uyarısı al.
+                </div>
+              </div>
+              <button
+                type="button"
+                className={pushSubscribed ? 'btn-primary' : 'btn-secondary'}
+                style={{ height: 34, padding: '0 14px', fontSize: 12.5, flexShrink: 0 }}
+                disabled={pushBusy}
+                onClick={onTogglePush}
+              >
+                {pushBusy ? '…' : pushSubscribed ? 'Abone' : 'Abone Ol'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

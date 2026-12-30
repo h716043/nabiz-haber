@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { getCategoryLabel } from '../utils/format.js';
+import { apiUrl } from '../utils/api.js';
 
 export function SourcesModal({
   open,
@@ -35,7 +36,7 @@ export function SourcesModal({
       return;
     }
     setLoadingHealth(true);
-    fetch('/api/health')
+    fetch(apiUrl('/api/health'))
       .then((r) => r.json())
       .then((d) => setHealth(d))
       .catch(() => setHealth(null))
@@ -51,7 +52,7 @@ export function SourcesModal({
     if (!newUrl.trim()) return;
     setValidating(true);
     try {
-      const res = await fetch('/api/feeds/validate', {
+      const res = await fetch(apiUrl('/api/feeds/validate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: newUrl.trim(), name: newName.trim() }),
