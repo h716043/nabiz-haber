@@ -757,11 +757,14 @@ export default function App() {
   );
 
   const cityMatches = useMemo(() => {
-    const cityNorm = normalizeTr(activeCityObj.name);
-    if (!cityNorm) return [];
-    return mergedOverview.filter((a) =>
-      normalizeTr(`${a.title} ${a.summary}`).includes(cityNorm)
-    );
+    const escaped = activeCityObj.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const upper = activeCityObj.name.toLocaleUpperCase('tr-TR').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:['’][\\p{L}]+)?(?=$|[^\\p{L}\\p{N}])`, 'u');
+    const upperRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])${upper}(?:['’][\\p{L}]+)?(?=$|[^\\p{L}\\p{N}])`, 'u');
+    return mergedOverview.filter((a) => {
+      const text = `${a.title || ''} ${a.summary || ''}`;
+      return re.test(text) || upperRe.test(text);
+    });
   }, [mergedOverview, activeCityObj.name]);
 
   const personalMatches = useMemo(() => {

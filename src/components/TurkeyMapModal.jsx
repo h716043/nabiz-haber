@@ -14,17 +14,21 @@ export function TurkeyMapModal({ open, onClose, articles = [], onSelectCity }) {
   const [hoverCity, setHoverCity] = useState(null);
 
   const cityCounts = useMemo(() => {
-    const map = new Map();
-    for (const p of TR_PROVINCES) map.set(p.id, { ...p, count: 0, norm: normalizeTr(p.name) });
+    const entries = TR_PROVINCES.map((p) => {
+      const escaped = p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:['’][\\p{L}]+)?(?=$|[^\\p{L}\\p{N}])`, 'u');
+      const upperRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])${p.name.toLocaleUpperCase('tr-TR').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:['’][\\p{L}]+)?(?=$|[^\\p{L}\\p{N}])`, 'u');
+      return { ...p, count: 0, re, upperRe };
+    });
     for (const a of articles.slice(0, 1200)) {
-      const hay = normalizeTr(`${a.title || ''} ${a.summary || ''}`);
-      for (const entry of map.values()) {
-        if (entry.norm.length >= 3 && hay.includes(entry.norm)) {
+      const text = `${a.title || ''} ${a.summary || ''}`;
+      for (const entry of entries) {
+        if (entry.re.test(text) || entry.upperRe.test(text)) {
           entry.count += 1;
         }
       }
     }
-    return Array.from(map.values());
+    return entries;
   }, [articles]);
 
   if (!open) return null;
