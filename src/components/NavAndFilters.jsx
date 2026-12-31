@@ -69,6 +69,7 @@ export function NavAndFilters({
   onOpenWall,
   onOpenAnalytics,
   onOpenMorning,
+  smartFolders = [],
 }) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const popRef = useRef(null);
@@ -115,6 +116,20 @@ export function NavAndFilters({
                 {typeof count === 'number' && count > 0 && (
                   <span className="cat-count tabular">{count}</span>
                 )}
+              </button>
+            );
+          })}
+          {smartFolders.map((folder) => {
+            const fid = `folder:${folder.id}`;
+            return (
+              <button
+                key={fid}
+                type="button"
+                className={`cat-tab ${activeCategory === fid ? 'active' : ''}`}
+                onClick={() => onCategoryChange(fid)}
+              >
+                <Sparkles size={12} />
+                <span>{folder.name}</span>
               </button>
             );
           })}

@@ -3172,3 +3172,70 @@ mark.hl {
     break-inside: avoid;
   }
 }
+
+/* ================= VIDEO, PODCAST & ACCESSIBILITY ================= */
+.video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.video-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  padding: 0;
+  cursor: pointer;
+  transition: border-color 0.14s, transform 0.14s;
+}
+
+.video-card:hover,
+.video-card.active {
+  border-color: var(--accent-crimson);
+  transform: translateY(-1px);
+}
+
+.video-thumb-wrap {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.video-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.video-play-badge {
+  position: absolute;
+  inset: auto auto 8px 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(200, 30, 30, 0.92);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html[data-relaxed] body {
+  line-height: 1.75;
+}
+
+html[data-relaxed] .reader-body {
+  line-height: 1.95;
+}
+
+html[data-dyslexia] body {
+  letter-spacing: 0.03em;
+  word-spacing: 0.1em;
+}
+
+html[data-contrast] {
+  --border: #64748b;
+  --border-strong: #334155;
+}

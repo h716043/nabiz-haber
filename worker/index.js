@@ -19,6 +19,7 @@ import { analyzeNoise } from '../shared/noiseFilter.js';
 import { extractLiveAlerts } from '../shared/alerts.js';
 import { fetchResmiGazete } from '../shared/official.js';
 import { fetchFactChecks } from '../shared/factCheck.js';
+import { fetchNewsPodcasts, fetchNewsVideos } from '../shared/media.js';
 import { APK_URL, APP_VERSION, APP_VERSION_CODE, RELEASE_URL } from '../shared/version.js';
 
 const CACHE_TTL_SEC = 60;
@@ -885,6 +886,24 @@ export default {
         return jsonResponse(data, { cacheSeconds: 1800 });
       }
 
+      if (pathname === '/api/videos' && request.method === 'GET') {
+        const key = 'videos-v1';
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 900 });
+        const data = await fetchNewsVideos();
+        if (data.items.length > 0) writeCache(ctx, key, data, 900);
+        return jsonResponse(data, { cacheSeconds: 900 });
+      }
+
+      if (pathname === '/api/podcasts' && request.method === 'GET') {
+        const key = 'podcasts-v1';
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 1800 });
+        const data = await fetchNewsPodcasts();
+        if (data.items.length > 0) writeCache(ctx, key, data, 1800);
+        return jsonResponse(data, { cacheSeconds: 1800 });
+      }
+
       if (pathname === '/api/ai-declickbait' && request.method === 'POST') {
         const body = await request.json().catch(() => ({}));
         const title = String(body.title || '').slice(0, 300);
@@ -1063,7 +1082,7 @@ export default {
             apkUrl: APK_URL,
             releaseUrl: RELEASE_URL,
             notes:
-              'Harici haber geri dönüş düzeltmesi (Custom Tabs + donanım geri tuşu), 81 il, Teyit.org doğrulama, olay dosyaları, yerel portföy, tık tuzağı çözücü, kavram sözlüğü, A4 baskı, bölünmüş ekran, 30 günlük geçmiş, alıntı/notlar, Telegram/Discord webhook, Android kısayolları ve hızlı ayar kutusu.',
+              'Anında açılış (SWR), güneş vakitli otomatik tema, video haberler, podcast oynatıcı, akıllı klasörler, Türkiye haber haritası, sesli arama, Resmi Gazete kelime izleme, yatırım/depo hesaplayıcı, erişilebilirlik ve 2x2 Android widget paketleri.',
           },
           { cacheSeconds: 300 }
         );

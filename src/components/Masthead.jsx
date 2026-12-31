@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Accessibility,
   Activity,
   BarChart3,
   Bell,
@@ -9,9 +10,13 @@ import {
   Contrast,
   Download,
   Flame,
+  FolderPlus,
   Grid2x2,
   Headphones,
   Layers,
+  MapPin,
+  Mic,
+  MicOff,
   Monitor,
   Moon,
   Newspaper,
@@ -22,6 +27,7 @@ import {
   Sun,
   Sunrise,
   Tv,
+  Video,
   Volume2,
   VolumeX,
   Wallet,
@@ -74,10 +80,41 @@ export function Masthead({
   onOpenPortfolio,
   onOpenPrintEdition,
   onOpenHistory,
+  onOpenVideos,
+  onOpenPodcasts,
+  onOpenMap,
+  onOpenFolders,
+  onOpenA11y,
 }) {
   const [now, setNow] = useState(() => new Date());
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [listening, setListening] = useState(false);
   const toolsRef = useRef(null);
+
+  const canVoice =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  const startVoiceSearch = () => {
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec || listening) return;
+    try {
+      const rec = new Rec();
+      rec.lang = 'tr-TR';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      setListening(true);
+      rec.onresult = (e) => {
+        const transcript = e.results?.[0]?.[0]?.transcript || '';
+        if (transcript) onSearchChange(transcript);
+      };
+      rec.onerror = () => setListening(false);
+      rec.onend = () => setListening(false);
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  };
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
@@ -197,6 +234,18 @@ export function Masthead({
               placeholder="Haber, konu, şehir veya kaynak ara…"
               aria-label="Haberlerde ara"
             />
+            {canVoice && (
+              <button
+                type="button"
+                className="search-clear"
+                style={{ right: searchQuery ? 32 : 28, color: listening ? 'var(--accent-crimson)' : 'var(--ink-muted)' }}
+                onClick={startVoiceSearch}
+                title="Sesli arama (Türkçe)"
+                aria-label="Sesli arama"
+              >
+                {listening ? <MicOff size={13} /> : <Mic size={13} />}
+              </button>
+            )}
             {searchQuery ? (
               <button
                 type="button"
@@ -249,14 +298,19 @@ export function Masthead({
               {toolsOpen && (
                 <div className="popover-menu" style={{ left: 'auto', right: 0, width: 248, padding: 6 }}>
                   {[
+                    { icon: Video, label: 'Video Haberler', desc: 'AA, TRT, NTV, BBC, DW YouTube', fn: onOpenVideos },
+                    { icon: Headphones, label: 'Haber Podcastleri', desc: 'Hız ayarlı sesli haber oynatıcı', fn: onOpenPodcasts },
+                    { icon: MapPin, label: 'Türkiye Haber Haritası', desc: '81 il gündem yoğunluğu', fn: onOpenMap },
+                    { icon: FolderPlus, label: 'Akıllı Klasörler', desc: 'Kendi özel sekmeni oluştur', fn: onOpenFolders },
                     { icon: Layers, label: 'Olay Dosyaları & Teyit', desc: 'Çok kaynaklı dosyalar ve doğrulama', fn: onOpenDossiers },
-                    { icon: Wallet, label: 'Kişisel Portföy', desc: 'Canlı birikim ve 90G karşılaştırma', fn: onOpenPortfolio },
+                    { icon: Wallet, label: 'Portföy & Simülatör', desc: 'Birikim, 10K ₺ testi ve depo', fn: onOpenPortfolio },
                     { icon: Newspaper, label: 'Bugünün Baskısı (PDF)', desc: 'A4 yazdırılabilir gazete özeti', fn: onOpenPrintEdition },
                     { icon: Clock, label: 'Okuma Geçmişi & Notlar', desc: '30 günlük çevrimdışı arama', fn: onOpenHistory },
                     { icon: Monitor, label: 'Haber Duvarı', desc: 'Tam ekran canlı ekran modu', fn: onOpenWall },
                     { icon: BarChart3, label: 'Medya Analizi & Diyet', desc: 'Kategori, trend ve çeşitlilik', fn: onOpenAnalytics },
-                    { icon: Sunrise, label: 'Sabah & Resmi Gazete', desc: 'Namaz, tatil, şehir araçları', fn: onOpenMorning },
+                    { icon: Sunrise, label: 'Sabah & Resmi Gazete', desc: 'Namaz, tatil, kelime izleme', fn: onOpenMorning },
                     { icon: Tv, label: 'Canlı Yayınlar', desc: 'Resmi TV haber kanalları', fn: onOpenLiveTv },
+                    { icon: Accessibility, label: 'Erişilebilirlik', desc: 'Ölçek, kontrast, güneş teması', fn: onOpenA11y },
                     { icon: ShieldCheck, label: 'Künye & Gizlilik', desc: 'Kaynak politikası ve iletişim', fn: onOpenLegal },
                   ].map((item) => {
                     const ItemIcon = item.icon;

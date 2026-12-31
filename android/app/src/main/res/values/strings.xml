@@ -10,4 +10,6 @@
     <string name="sc_saved">Kayıtlı</string>
     <string name="sc_portfolio">Portföy</string>
     <string name="tile_flash">NABIZ Flaş</string>
+    <string name="wm_desc">Dolar, Euro, Gram Altın ve Bitcoin canlı mini widget</string>
+    <string name="wq_desc">Türkiye son deprem büyüklük ve konum mini widget</string>
 </resources>

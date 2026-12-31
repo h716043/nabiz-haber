@@ -24,6 +24,11 @@ import { PortfolioModal } from './components/PortfolioModal.jsx';
 import { DossiersModal } from './components/DossiersModal.jsx';
 import { PrintEditionModal } from './components/PrintEditionModal.jsx';
 import { HistoryModal } from './components/HistoryModal.jsx';
+import { VideoModal } from './components/VideoModal.jsx';
+import { PodcastModal } from './components/PodcastModal.jsx';
+import { TurkeyMapModal } from './components/TurkeyMapModal.jsx';
+import { SmartFoldersModal } from './components/SmartFoldersModal.jsx';
+import { AccessibilityModal } from './components/AccessibilityModal.jsx';
 import { SuperLigCard } from './components/SuperLigCard.jsx';
 import { TR_CITIES } from './components/WeatherBadge.jsx';
 import { useSpeechRadio } from './hooks/useSpeechRadio.js';
@@ -73,6 +78,15 @@ export default function App() {
   const [readHistory, setReadHistory] = useLocalStorage('nabiz_read_history', []);
   const [articleNotes, setArticleNotes] = useLocalStorage('nabiz_notes', {});
   const [articleHighlights, setArticleHighlights] = useLocalStorage('nabiz_highlights', {});
+  const [smartFolders, setSmartFolders] = useLocalStorage('nabiz_smart_folders', []);
+  const [rgKeywords, setRgKeywords] = useLocalStorage('nabiz_rg_keywords', []);
+  const [a11y, setA11y] = useLocalStorage('nabiz_a11y', {
+    scale: 100,
+    relaxed: false,
+    highContrast: false,
+    dyslexia: false,
+    autoSunTheme: false,
+  });
   const [savedFolder, setSavedFolder] = useState('tumu');
   const [sportsLeague, setSportsLeague] = useState('superlig');
   const [intlItems, setIntlItems] = useState([]);
@@ -91,22 +105,32 @@ export default function App() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
 
-  // Server data
+  // Server data (SWR: hydrate last snapshot instantly from localStorage for 0ms cold open)
+  const initialSwr = useMemo(() => {
+    try {
+      const raw = localStorage.getItem('nabiz_swr_cache_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed?.items) && parsed.items.length > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  }, []);
   const [meta, setMeta] = useState({ runtime: null, batches: [], categories: [], groups: [], sources: [], totalFeeds: 0 });
-  const [overviewItems, setOverviewItems] = useState([]);
+  const [overviewItems, setOverviewItems] = useState(() => initialSwr?.items || []);
   const [edgeHealth, setEdgeHealth] = useState(null);
-  const [feedItems, setFeedItems] = useState([]);
+  const [feedItems, setFeedItems] = useState(() => initialSwr?.items || []);
   const [customItems, setCustomItems] = useState([]);
-  const [wireItems, setWireItems] = useState([]);
-  const [clusters, setClusters] = useState([]);
-  const [counts, setCounts] = useState({});
-  const [lastUpdated, setLastUpdated] = useState(null);
-  const [activeFeeds, setActiveFeeds] = useState(0);
-  const [totalFeeds, setTotalFeeds] = useState(0);
+  const [wireItems, setWireItems] = useState(() => initialSwr?.wire || []);
+  const [clusters, setClusters] = useState(() => initialSwr?.clusters || []);
+  const [counts, setCounts] = useState(() => initialSwr?.counts || {});
+  const [lastUpdated, setLastUpdated] = useState(() => initialSwr?.lastUpdated || null);
+  const [activeFeeds, setActiveFeeds] = useState(() => initialSwr?.activeFeeds || 0);
+  const [totalFeeds, setTotalFeeds] = useState(() => initialSwr?.totalFeeds || 0);
   const [markets, setMarkets] = useState(null);
   const [earthquakes, setEarthquakes] = useState(null);
   const [sports, setSports] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialSwr);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [pendingNewCount, setPendingNewCount] = useState(0);
@@ -127,6 +151,11 @@ export default function App() {
   const [dossiersModalOpen, setDossiersModalOpen] = useState(false);
   const [editionModalOpen, setEditionModalOpen] = useState(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [videosModalOpen, setVideosModalOpen] = useState(false);
+  const [podcastsModalOpen, setPodcastsModalOpen] = useState(false);
+  const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [foldersModalOpen, setFoldersModalOpen] = useState(false);
+  const [a11yModalOpen, setA11yModalOpen] = useState(false);
   const [apkUpdate, setApkUpdate] = useState(null);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
@@ -166,9 +195,13 @@ export default function App() {
     }
   }, [soundEnabled]);
 
-  // Theme sync (light / dark / oled)
+  // Theme sync (light / dark / oled) + Accessibility prefs
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.style.fontSize = `${Math.max(85, Math.min(130, a11y.scale || 100))}%`;
+    document.documentElement.toggleAttribute('data-relaxed', Boolean(a11y.relaxed));
+    document.documentElement.toggleAttribute('data-contrast', Boolean(a11y.highContrast));
+    document.documentElement.toggleAttribute('data-dyslexia', Boolean(a11y.dyslexia));
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute(
@@ -176,7 +209,49 @@ export default function App() {
         theme === 'oled' ? '#000000' : theme === 'dark' ? '#0d1015' : '#C81E1E'
       );
     }
-  }, [theme]);
+  }, [theme, a11y]);
+
+  // Automatic theme switching using Diyanet sunrise/sunset times when enabled
+  useEffect(() => {
+    if (!a11y.autoSunTheme) return;
+    fetch(apiUrl(`/api/morning?city=${encodeURIComponent(weatherCity)}`))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const pt = d?.prayerTimes;
+        if (!pt?.gunes || !pt?.aksam) return;
+        const now = new Date();
+        const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const isDay = hhmm >= pt.gunes && hhmm < pt.aksam;
+        setTheme(isDay ? 'light' : 'dark');
+      })
+      .catch(() => {});
+  }, [a11y.autoSunTheme, weatherCity, setTheme]);
+
+  // Persist compact SWR cache for 0ms instant open next time
+  useEffect(() => {
+    if (overviewItems.length === 0) return;
+    try {
+      const compact = overviewItems.slice(0, 220).map((a) => ({
+        ...a,
+        summary: (a.summary || '').slice(0, 220),
+        related: (a.related || []).slice(0, 4),
+      }));
+      localStorage.setItem(
+        'nabiz_swr_cache_v1',
+        JSON.stringify({
+          items: compact,
+          wire: wireItems.slice(0, 20),
+          clusters: clusters.slice(0, 6),
+          counts,
+          lastUpdated,
+          activeFeeds,
+          totalFeeds,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [overviewItems, wireItems, clusters, counts, lastUpdated, activeFeeds, totalFeeds]);
 
   // Debounce search
   useEffect(() => {
@@ -708,7 +783,20 @@ export default function App() {
   // Final filtered article list for active view
   const filteredArticles = useMemo(() => {
     let base;
-    if (activeCategory === 'kaydedilenler') {
+    if (activeCategory.startsWith('folder:')) {
+      const fid = activeCategory.slice(7);
+      const folder = smartFolders.find((f) => f.id === fid);
+      base = folder
+        ? mergedOverview.filter((a) => {
+            if (folder.category && a.category !== folder.category) return false;
+            const hay = normalizeTr(`${a.title} ${a.summary || ''}`);
+            return folder.keywords.some((k) => {
+              const nk = normalizeTr(k);
+              return nk && hay.includes(nk);
+            });
+          })
+        : [];
+    } else if (activeCategory === 'kaydedilenler') {
       base =
         savedFolder === 'tumu'
           ? bookmarks
@@ -795,6 +883,7 @@ export default function App() {
     return list;
   }, [
     activeCategory,
+    smartFolders,
     bookmarks,
     intlItems,
     savedFolder,
@@ -989,6 +1078,11 @@ export default function App() {
   // History stack + Android hardware/gesture Back button integration
   const closeTopOverlay = useCallback(() => {
     if (readerArticle && viewMode !== 'split') { setReaderArticle(null); return true; }
+    if (videosModalOpen) { setVideosModalOpen(false); return true; }
+    if (podcastsModalOpen) { setPodcastsModalOpen(false); return true; }
+    if (mapModalOpen) { setMapModalOpen(false); return true; }
+    if (foldersModalOpen) { setFoldersModalOpen(false); return true; }
+    if (a11yModalOpen) { setA11yModalOpen(false); return true; }
     if (historyModalOpen) { setHistoryModalOpen(false); return true; }
     if (editionModalOpen) { setEditionModalOpen(false); return true; }
     if (dossiersModalOpen) { setDossiersModalOpen(false); return true; }
@@ -1006,7 +1100,8 @@ export default function App() {
     if (activeCategory !== 'tumu') { setActiveCategory('tumu'); return true; }
     return false;
   }, [
-    readerArticle, viewMode, historyModalOpen, editionModalOpen, dossiersModalOpen,
+    readerArticle, viewMode, videosModalOpen, podcastsModalOpen, mapModalOpen, foldersModalOpen, a11yModalOpen,
+    historyModalOpen, editionModalOpen, dossiersModalOpen,
     portfolioModalOpen, wallModalOpen, analyticsModalOpen, morningModalOpen,
     legalModalOpen, liveTvModalOpen, briefModalOpen, quakeModalOpen,
     marketsModalId, sourcesModalOpen, keywordsModalOpen, activeCategory,
@@ -1014,6 +1109,7 @@ export default function App() {
 
   const anyModalOpen = Boolean(
     (readerArticle && viewMode !== 'split') ||
+    videosModalOpen || podcastsModalOpen || mapModalOpen || foldersModalOpen || a11yModalOpen ||
     historyModalOpen || editionModalOpen || dossiersModalOpen || portfolioModalOpen ||
     wallModalOpen || analyticsModalOpen || morningModalOpen || legalModalOpen ||
     liveTvModalOpen || briefModalOpen || quakeModalOpen || marketsModalId ||
@@ -1484,6 +1580,11 @@ export default function App() {
         onOpenPortfolio={() => setPortfolioModalOpen(true)}
         onOpenPrintEdition={() => setEditionModalOpen(true)}
         onOpenHistory={() => setHistoryModalOpen(true)}
+        onOpenVideos={() => setVideosModalOpen(true)}
+        onOpenPodcasts={() => setPodcastsModalOpen(true)}
+        onOpenMap={() => setMapModalOpen(true)}
+        onOpenFolders={() => setFoldersModalOpen(true)}
+        onOpenA11y={() => setA11yModalOpen(true)}
       />
 
       {apkUpdate && (
@@ -1543,7 +1644,11 @@ export default function App() {
         sortMode={sortMode}
         onSortModeChange={setSortMode}
         viewMode={viewMode}
-        onViewModeChange={setViewMode}
+        onViewModeChange={(mode) => {
+          if (viewMode === 'split' && mode !== 'split') setReaderArticle(null);
+          setViewMode(mode);
+        }}
+        smartFolders={smartFolders}
         unreadOnly={unreadOnly}
         onToggleUnreadOnly={() => setUnreadOnly((u) => !u)}
         hideNoise={hideNoise}
@@ -1580,6 +1685,11 @@ export default function App() {
         onOpenPortfolio={() => setPortfolioModalOpen(true)}
         onOpenPrintEdition={() => setEditionModalOpen(true)}
         onOpenHistory={() => setHistoryModalOpen(true)}
+        onOpenVideos={() => setVideosModalOpen(true)}
+        onOpenPodcasts={() => setPodcastsModalOpen(true)}
+        onOpenMap={() => setMapModalOpen(true)}
+        onOpenFolders={() => setFoldersModalOpen(true)}
+        onOpenA11y={() => setA11yModalOpen(true)}
       />
 
       {pendingNewCount > 0 && (
@@ -2143,6 +2253,36 @@ export default function App() {
         onClose={() => setMorningModalOpen(false)}
         cityId={weatherCity}
         cityName={activeCityObj.name}
+        rgKeywords={rgKeywords}
+        onSaveRgKeywords={setRgKeywords}
+      />
+
+      <VideoModal open={videosModalOpen} onClose={() => setVideosModalOpen(false)} />
+      <PodcastModal open={podcastsModalOpen} onClose={() => setPodcastsModalOpen(false)} />
+      <TurkeyMapModal
+        open={mapModalOpen}
+        onClose={() => setMapModalOpen(false)}
+        articles={mergedOverview}
+        onSelectCity={(cityId) => {
+          setWeatherCity(cityId);
+          setActiveCategory('sehrim');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
+      <SmartFoldersModal
+        open={foldersModalOpen}
+        onClose={() => setFoldersModalOpen(false)}
+        folders={smartFolders}
+        onSaveFolders={(next) => {
+          setSmartFolders(next);
+          showToast('Akıllı klasörler güncellendi.');
+        }}
+      />
+      <AccessibilityModal
+        open={a11yModalOpen}
+        onClose={() => setA11yModalOpen(false)}
+        prefs={a11y}
+        onChange={setA11y}
       />
 
       <LegalModal

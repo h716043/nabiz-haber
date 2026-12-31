@@ -370,14 +370,20 @@ export function computeFlashMeta(item, nowMs = Date.now()) {
 export function deduplicateArticles(rawItems) {
   const byKey = new Map();
   const byTitleSource = new Map();
+  const urlToCanon = new Map();
+  const titleToCanon = new Map();
 
   for (const item of rawItems) {
     const cleanUrl = item.link.replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
-    const titleSourceKey = `${item.source}|${normalizeTr(item.title)}`;
-    const existing = byKey.get(cleanUrl) || byTitleSource.get(titleSourceKey);
+    const coreTitle = normalizeTr(item.title).replace(/\b(guncellendi|son dakika|canli|iste detaylar|flas)\b/g, '').replace(/\s+/g, ' ').trim();
+    const titleSourceKey = `${item.source}|${coreTitle || normalizeTr(item.title)}`;
+    const canonKey = urlToCanon.get(cleanUrl) || titleToCanon.get(titleSourceKey);
+    const existing = canonKey ? byKey.get(canonKey) : null;
     if (!existing) {
       byKey.set(cleanUrl, item);
-      byTitleSource.set(titleSourceKey, item);
+      urlToCanon.set(cleanUrl, cleanUrl);
+      titleToCanon.set(titleSourceKey, cleanUrl);
+      byTitleSource.set(titleSourceKey, cleanUrl);
       continue;
     }
 
@@ -401,11 +407,12 @@ export function deduplicateArticles(rawItems) {
       const specificCat = [existing.category, item.category].find((c) => c && c !== 'sondakika');
       if (specificCat) winner.category = specificCat;
     }
-    byKey.set(cleanUrl, winner);
-    byTitleSource.set(titleSourceKey, winner);
+    byKey.set(canonKey, winner);
+    urlToCanon.set(cleanUrl, canonKey);
+    titleToCanon.set(titleSourceKey, canonKey);
   }
 
-  return Array.from(new Set(byKey.values())).map((a) => ({
+  return Array.from(byKey.values()).map((a) => ({
     ...a,
     categories: a.categories || [a.category],
   }));

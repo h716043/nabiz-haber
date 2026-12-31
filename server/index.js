@@ -17,6 +17,7 @@ import { analyzeNoise } from '../shared/noiseFilter.js';
 import { extractLiveAlerts } from '../shared/alerts.js';
 import { fetchResmiGazete } from '../shared/official.js';
 import { fetchFactChecks } from '../shared/factCheck.js';
+import { fetchNewsPodcasts, fetchNewsVideos } from '../shared/media.js';
 import { extractTrendingTopics, processRawItems } from '../shared/newsCore.js';
 import { APK_URL, APP_VERSION, APP_VERSION_CODE, RELEASE_URL } from '../shared/version.js';
 
@@ -216,6 +217,24 @@ app.get('/api/official', async (req, res) => {
     officialCache = data;
     officialTs = Date.now();
   }
+  res.json(data);
+});
+
+let videosCache = null;
+let videosTs = 0;
+app.get('/api/videos', async (req, res) => {
+  if (videosCache && Date.now() - videosTs < 900_000) return res.json(videosCache);
+  const data = await fetchNewsVideos();
+  if (data.items.length > 0) { videosCache = data; videosTs = Date.now(); }
+  res.json(data);
+});
+
+let podcastsCache = null;
+let podcastsTs = 0;
+app.get('/api/podcasts', async (req, res) => {
+  if (podcastsCache && Date.now() - podcastsTs < 1800_000) return res.json(podcastsCache);
+  const data = await fetchNewsPodcasts();
+  if (data.items.length > 0) { podcastsCache = data; podcastsTs = Date.now(); }
   res.json(data);
 });
 

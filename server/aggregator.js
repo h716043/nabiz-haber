@@ -102,8 +102,8 @@ export function deduplicateArticles(rawItems) {
 
   for (const item of rawItems) {
     const cleanUrl = item.link.replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
-    const normTitle = normalizeTr(item.title);
-    const titleSourceKey = `${item.source}|${normTitle}`;
+    const normTitle = normalizeTr(item.title).replace(/\b(guncellendi|son dakika|canli|iste detaylar|flas)\b/g, '').replace(/\s+/g, ' ').trim();
+    const titleSourceKey = `${item.source}|${normTitle || normalizeTr(item.title)}`;
 
     const existing = byKey.get(cleanUrl) || byTitleSource.get(titleSourceKey);
     if (!existing) {

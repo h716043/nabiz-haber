@@ -4,7 +4,7 @@ import { parseFeedXml, decodeEntities } from '../server/rssParser.js';
 import { normalizeTr, clusterArticles, computeFlashMeta, deduplicateArticles } from '../server/aggregator.js';
 import { isPrivateIp, sanitizeHttpUrl, validateExternalUrl } from '../server/security.js';
 import { extractArticleFromHtml } from '../server/reader.js';
-import { extractTrendingTopics } from '../shared/newsCore.js';
+import { extractTrendingTopics, deduplicateArticles as deduplicateCore } from '../shared/newsCore.js';
 import { analyzeNoise } from '../shared/noiseFilter.js';
 import { extractLiveAlerts } from '../shared/alerts.js';
 import { INTL_FEEDS } from '../server/feeds.js';
@@ -12,6 +12,7 @@ import { APP_VERSION, APP_VERSION_CODE } from '../shared/version.js';
 import { TR_PROVINCES, getCityUtilityLinks } from '../shared/cities.js';
 import { findGlossaryTerms } from '../shared/glossary.js';
 import { findMatchingFactCheck } from '../shared/factCheck.js';
+import { PODCAST_FEEDS, YOUTUBE_CHANNELS } from '../shared/media.js';
 
 test('decodeEntities decodes hex, decimal, and named entities including Turkish chars', () => {
   assert.equal(decodeEntities('18:26:06 &#x2B;0300'), '18:26:06 +0300');
@@ -273,8 +274,19 @@ test('extractLiveAlerts detects fuel hikes/discounts and MGM color warnings', ()
   assert.equal(res.weather.length, 1);
   assert.equal(res.weather[0].level, 'yellow');
   assert.ok(INTL_FEEDS.length >= 6);
-  assert.equal(APP_VERSION, '1.0.5');
-  assert.equal(APP_VERSION_CODE, 6);
+  assert.equal(APP_VERSION, '1.0.6');
+  assert.equal(APP_VERSION_CODE, 7);
+});
+
+test('media feeds and same-source updated headline deduplication work', () => {
+  assert.equal(YOUTUBE_CHANNELS.length, 5);
+  assert.ok(PODCAST_FEEDS.length >= 4);
+  const deduped = deduplicateCore([
+    { id: '1', source: 'AA', title: 'Faiz kararı açıklandı', link: 'https://a.example/1', summary: '', image: '', category: 'ekonomi', publishedAt: 1000 },
+    { id: '2', source: 'AA', title: 'Son Dakika Faiz kararı açıklandı güncellendi', link: 'https://a.example/2', summary: 'Detaylı özet metni burada yer alıyor ve çok uzun.', image: 'https://img.example/1.jpg', category: 'ekonomi', publishedAt: 2000 },
+  ]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].image, 'https://img.example/1.jpg');
 });
 
 test('81 Turkish provinces, glossary lookup, and fact-check matcher work properly', () => {

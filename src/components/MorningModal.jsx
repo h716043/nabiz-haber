@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Clock, ExternalLink, FileText, Loader2, MapPin, Sunrise, X } from 'lucide-react';
+import { Calendar, Clock, ExternalLink, FileText, Loader2, MapPin, Plus, Sunrise, X } from 'lucide-react';
 import { apiUrl } from '../utils/api.js';
 import { getCityUtilityLinks } from '../../shared/cities.js';
+import { normalizeTr } from '../utils/format.js';
 
 function daysUntil(dateStr) {
   if (!dateStr) return null;
@@ -13,12 +14,13 @@ function daysUntil(dateStr) {
   return `${diffDays} gün`;
 }
 
-export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = 'İstanbul' }) {
+export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = 'İstanbul', rgKeywords = [], onSaveRgKeywords }) {
   const [tab, setTab] = useState('morning');
   const [data, setData] = useState(null);
   const [official, setOfficial] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadingOfficial, setLoadingOfficial] = useState(false);
+  const [rgInput, setRgInput] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -93,23 +95,77 @@ export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = '�
                     </a>
                   </div>
                 </div>
-                {official?.items?.length > 0 ? (
-                  <div className="related-list">
-                    {official.items.map((item) => (
-                      <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className="related-item">
-                        <div style={{ minWidth: 0 }}>
-                          <span className="src-pill" style={{ fontSize: 10, marginBottom: 4, display: 'inline-block' }}>
-                            {item.category}{item.isPdf ? ' · PDF' : ''}
-                          </span>
-                          <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-strong)', lineHeight: 1.38 }}>
-                            {item.title}
-                          </div>
+                {official?.items?.length > 0 ? (() => {
+                  const isMatch = (title) => {
+                    if (!rgKeywords.length) return false;
+                    const n = normalizeTr(title);
+                    return rgKeywords.some((k) => { const nk = normalizeTr(k); return nk && n.includes(nk); });
+                  };
+                  const ordered = [...official.items].sort((a, b) => Number(isMatch(b.title)) - Number(isMatch(a.title)));
+                  return (
+                    <>
+                      {onSaveRgKeywords && (
+                        <div style={{ marginBottom: 12 }}>
+                          <form
+                            className="form-row"
+                            style={{ marginBottom: 6 }}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const clean = rgInput.trim();
+                              if (!clean) return;
+                              if (!rgKeywords.some((k) => normalizeTr(k) === normalizeTr(clean))) {
+                                onSaveRgKeywords([...rgKeywords, clean]);
+                              }
+                              setRgInput('');
+                            }}
+                          >
+                            <input
+                              type="text"
+                              className="text-input"
+                              style={{ height: 32, fontSize: 12 }}
+                              placeholder="Kelime izle (örn: vergi, atama, MTV)…"
+                              value={rgInput}
+                              onChange={(e) => setRgInput(e.target.value)}
+                            />
+                            <button type="submit" className="btn-secondary" style={{ height: 32, padding: '0 10px', fontSize: 11.5 }}>
+                              <Plus size={12} /> İzle
+                            </button>
+                          </form>
+                          {rgKeywords.length > 0 && (
+                            <div className="chip-list" style={{ margin: 0 }}>
+                              {rgKeywords.map((kw) => (
+                                <span key={kw} className="kw-chip" style={{ fontSize: 11, padding: '2px 8px' }}>
+                                  {kw}
+                                  <button type="button" onClick={() => onSaveRgKeywords(rgKeywords.filter((x) => x !== kw))} style={{ background: 'none', border: 0, padding: 0, color: 'inherit', display: 'inline-flex' }}>
+                                    <X size={11} />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                        <ExternalLink size={13} color="var(--ink-muted)" style={{ flexShrink: 0 }} />
-                      </a>
-                    ))}
-                  </div>
-                ) : (
+                      )}
+                      <div className="related-list">
+                        {ordered.map((item) => {
+                          const hit = isMatch(item.title);
+                          return (
+                            <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className="related-item" style={hit ? { borderColor: 'var(--accent-amber)', background: 'var(--accent-amber-soft)' } : undefined}>
+                              <div style={{ minWidth: 0 }}>
+                                <span className="src-pill" style={{ fontSize: 10, marginBottom: 4, display: 'inline-block' }}>
+                                  {hit ? '★ EŞLEŞTİ · ' : ''}{item.category}{item.isPdf ? ' · PDF' : ''}
+                                </span>
+                                <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-strong)', lineHeight: 1.38 }}>
+                                  {item.title}
+                                </div>
+                              </div>
+                              <ExternalLink size={13} color="var(--ink-muted)" style={{ flexShrink: 0 }} />
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </>
+                  );
+                })() : (
                   <p style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                     {official?.error || 'Şu an Resmi Gazete başlıkları alınamadı. Yukarıdaki bağlantılardan doğrudan açabilirsiniz.'}
                   </p>

@@ -20,12 +20,17 @@ function fmtTry(v) {
 }
 
 export function PortfolioModal({ open, onClose, markets, holdings = [], onSaveHoldings }) {
+  const [tab, setTab] = useState('portfolio');
   const [asset, setAsset] = useState('USD');
   const [qty, setQty] = useState('');
   const [cmpAsset, setCmpAsset] = useState('USD');
   const [cmpDays, setCmpDays] = useState(30);
   const [cmpHistory, setCmpHistory] = useState(null);
   const [cmpLoading, setCmpLoading] = useState(false);
+  const [simAmount, setSimAmount] = useState('10000');
+  const [tankLiters, setTankLiters] = useState('50');
+  const [fuelPrice, setFuelPrice] = useState('90');
+  const [fuelDelta, setFuelDelta] = useState('1.80');
 
   const marketMap = useMemo(() => {
     const m = new Map();
@@ -92,7 +97,86 @@ export function PortfolioModal({ open, onClose, markets, holdings = [], onSaveHo
           </button>
         </div>
 
+        <div className="modal-tabs">
+          <button type="button" className={`cat-tab ${tab === 'portfolio' ? 'active' : ''}`} onClick={() => setTab('portfolio')}>
+            Portföy ({holdings.length})
+          </button>
+          <button type="button" className={`cat-tab ${tab === 'calc' ? 'active' : ''}`} onClick={() => setTab('calc')}>
+            Simülatör & Depo
+          </button>
+        </div>
+
         <div className="modal-body">
+          {tab === 'calc' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 14, background: 'var(--bg-elevated)' }}>
+                <h4 style={{ margin: '0 0 8px', fontSize: 13.5, color: 'var(--ink-strong)' }}>“10.000 ₺ Koysaydım?” Simülatörü</h4>
+                <div className="form-row">
+                  <input type="number" min="0" className="text-input tabular" style={{ maxWidth: 140 }} value={simAmount} onChange={(e) => setSimAmount(e.target.value)} />
+                  <select className="filter-select" style={{ height: 38 }} value={cmpAsset} onChange={(e) => setCmpAsset(e.target.value)}>
+                    {['USD', 'EUR', 'GBP', 'BTC', 'ETH'].map((id) => <option key={id} value={id}>{id}</option>)}
+                  </select>
+                  <div className="segmented">
+                    {[7, 30, 90].map((d) => (
+                      <button key={d} type="button" className={`seg-btn ${cmpDays === d ? 'active' : ''}`} onClick={() => setCmpDays(d)}>{d}G</button>
+                    ))}
+                  </div>
+                </div>
+                {cmpLoading ? (
+                  <div className="skeleton" style={{ height: 54 }} />
+                ) : firstPt && lastPt ? (() => {
+                  const amt = Math.max(0, Number(String(simAmount).replace(',', '.')) || 0);
+                  const endVal = amt * (lastPt / firstPt);
+                  const diff = endVal - amt;
+                  return (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingTop: 6 }}>
+                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                        {cmpDays} gün önce <strong>{fmtTry(amt)}</strong> → Bugün{' '}
+                        <strong className="tabular" style={{ fontSize: 16, color: 'var(--ink-strong)' }}>{fmtTry(endVal)}</strong>
+                      </div>
+                      <span className="tabular" style={{ fontWeight: 700, fontSize: 13, color: diff >= 0 ? 'var(--up)' : 'var(--down)' }}>
+                        {diff >= 0 ? '+' : ''}{fmtTry(diff)} ({formatPercent(histPct)})
+                      </span>
+                    </div>
+                  );
+                })() : (
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Tarihsel veri alınamadı.</div>
+                )}
+              </div>
+
+              <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 14, background: 'var(--bg-elevated)' }}>
+                <h4 style={{ margin: '0 0 8px', fontSize: 13.5, color: 'var(--ink-strong)' }}>Depo / Akaryakıt Maliyet Hesaplayıcı</h4>
+                <div className="form-row">
+                  <label style={{ fontSize: 11.5, color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    Depo (Lt)
+                    <input type="number" min="1" className="text-input tabular" style={{ width: 95, height: 36 }} value={tankLiters} onChange={(e) => setTankLiters(e.target.value)} />
+                  </label>
+                  <label style={{ fontSize: 11.5, color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    Litre (₺)
+                    <input type="number" step="0.01" className="text-input tabular" style={{ width: 105, height: 36 }} value={fuelPrice} onChange={(e) => setFuelPrice(e.target.value)} />
+                  </label>
+                  <label style={{ fontSize: 11.5, color: 'var(--ink-muted)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    Değişim (±₺)
+                    <input type="number" step="0.01" className="text-input tabular" style={{ width: 105, height: 36 }} value={fuelDelta} onChange={(e) => setFuelDelta(e.target.value)} />
+                  </label>
+                </div>
+                {(() => {
+                  const lt = Math.max(0, Number(tankLiters) || 0);
+                  const pr = Math.max(0, Number(String(fuelPrice).replace(',', '.')) || 0);
+                  const dl = Number(String(fuelDelta).replace(',', '.')) || 0;
+                  const full = lt * pr;
+                  const diff = lt * dl;
+                  return (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: 13 }}>
+                      <span>Dolu depo: <strong className="tabular" style={{ color: 'var(--ink-strong)' }}>{fmtTry(full)}</strong></span>
+                      <span>Fark ({dl >= 0 ? 'zam' : 'indirim'}): <strong className="tabular" style={{ color: diff > 0 ? 'var(--down)' : 'var(--up)' }}>{diff >= 0 ? '+' : ''}{fmtTry(diff)}</strong></span>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          ) : (
+          <>
           <div style={{ padding: '16px 18px', borderRadius: 10, background: 'var(--bg-elevated)', border: '1px solid var(--border)', marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Toplam Portföy Değeri</div>
@@ -210,6 +294,8 @@ export function PortfolioModal({ open, onClose, markets, holdings = [], onSaveHo
               <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Karşılaştırma verisi şu an alınamadı.</div>
             )}
           </div>
+          </>
+          )}
         </div>
       </div>
     </div>
