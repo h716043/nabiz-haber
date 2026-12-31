@@ -1,24 +1,8 @@
 import { safeEdgeFetch } from './safeUrl.js';
-import { WEATHER_CITIES } from './weather.js';
+import { WEATHER_CITIES } from './cities.js';
 
 function getAsciiCity(cityId) {
-  const map = {
-    istanbul: 'Istanbul',
-    ankara: 'Ankara',
-    izmir: 'Izmir',
-    bursa: 'Bursa',
-    antalya: 'Antalya',
-    adana: 'Adana',
-    gaziantep: 'Gaziantep',
-    konya: 'Konya',
-    trabzon: 'Trabzon',
-    diyarbakir: 'Diyarbakir',
-    kayseri: 'Kayseri',
-    eskisehir: 'Eskisehir',
-    samsun: 'Samsun',
-    mersin: 'Mersin',
-  };
-  return map[cityId] || 'Istanbul';
+  return WEATHER_CITIES[cityId]?.ascii || 'Istanbul';
 }
 
 function getNextMonthlyDate(targetDay) {

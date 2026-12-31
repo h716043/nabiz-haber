@@ -1,23 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Cloud, CloudLightning, CloudRain, CloudSnow, Sun } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Cloud, CloudLightning, CloudRain, CloudSnow, Search, Sun } from 'lucide-react';
 import { apiUrl } from '../utils/api.js';
+import { TR_PROVINCES } from '../../shared/cities.js';
+import { normalizeTr } from '../utils/format.js';
 
-export const TR_CITIES = [
-  { id: 'istanbul', name: 'İstanbul', lat: 41.0082, lon: 28.9784 },
-  { id: 'ankara', name: 'Ankara', lat: 39.9334, lon: 32.8597 },
-  { id: 'izmir', name: 'İzmir', lat: 38.4237, lon: 27.1428 },
-  { id: 'bursa', name: 'Bursa', lat: 40.1885, lon: 29.061 },
-  { id: 'antalya', name: 'Antalya', lat: 36.8969, lon: 30.7133 },
-  { id: 'adana', name: 'Adana', lat: 37.0, lon: 35.3213 },
-  { id: 'gaziantep', name: 'Gaziantep', lat: 37.0662, lon: 37.3833 },
-  { id: 'konya', name: 'Konya', lat: 37.8746, lon: 32.4932 },
-  { id: 'trabzon', name: 'Trabzon', lat: 41.0027, lon: 39.7168 },
-  { id: 'diyarbakir', name: 'Diyarbakır', lat: 37.9144, lon: 40.2306 },
-  { id: 'kayseri', name: 'Kayseri', lat: 38.7312, lon: 35.4787 },
-  { id: 'eskisehir', name: 'Eskişehir', lat: 39.7667, lon: 30.5256 },
-  { id: 'samsun', name: 'Samsun', lat: 41.2867, lon: 36.33 },
-  { id: 'mersin', name: 'Mersin', lat: 36.8121, lon: 34.6415 },
-];
+export { TR_PROVINCES as TR_CITIES };
 
 function getWeatherIcon(code) {
   if (code == null) return Cloud;
@@ -31,6 +18,7 @@ function getWeatherIcon(code) {
 export function WeatherBadge({ cityId, onCityChange }) {
   const [weather, setWeather] = useState(null);
   const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
   const wrapRef = useRef(null);
 
   useEffect(() => {
@@ -54,6 +42,14 @@ export function WeatherBadge({ cityId, onCityChange }) {
     return () => document.removeEventListener('mousedown', onOutside);
   }, [open]);
 
+  const filtered = useMemo(() => {
+    const nq = normalizeTr(q);
+    if (!nq) return TR_PROVINCES;
+    return TR_PROVINCES.filter(
+      (c) => normalizeTr(c.name).includes(nq) || c.plate.includes(nq)
+    );
+  }, [q]);
+
   if (!weather) return null;
   const Icon = getWeatherIcon(weather.code);
 
@@ -63,7 +59,7 @@ export function WeatherBadge({ cityId, onCityChange }) {
         type="button"
         className="live-pill weather-pill"
         onClick={() => setOpen((o) => !o)}
-        title="Şehir hava durumu — değiştirmek için tıkla"
+        title="81 il hava durumu — değiştirmek için tıkla"
       >
         <Icon size={12} />
         <span>{weather.city}</span>
@@ -74,25 +70,40 @@ export function WeatherBadge({ cityId, onCityChange }) {
       {open && (
         <div
           className="popover-menu"
-          style={{ right: 0, left: 'auto', width: 190, color: 'var(--ink)' }}
+          style={{ right: 0, left: 'auto', width: 225, color: 'var(--ink)' }}
         >
-          <div style={{ fontSize: 11.5, fontWeight: 700, padding: '2px 8px 6px', borderBottom: '1px solid var(--border)', marginBottom: 4 }}>
-            Şehir Seç
+          <div style={{ fontSize: 11.5, fontWeight: 700, padding: '2px 6px 6px', borderBottom: '1px solid var(--border)', marginBottom: 6 }}>
+            İl Seç (81 İl)
           </div>
-          {TR_CITIES.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className="popover-item"
-              style={{ fontWeight: c.id === cityId ? 700 : 400, color: c.id === cityId ? 'var(--accent-crimson)' : 'var(--ink)' }}
-              onClick={() => {
-                onCityChange(c.id);
-                setOpen(false);
-              }}
-            >
-              <span>{c.name}</span>
-            </button>
-          ))}
+          <div style={{ position: 'relative', marginBottom: 6 }}>
+            <Search size={12} style={{ position: 'absolute', left: 8, top: 9, color: 'var(--ink-muted)' }} />
+            <input
+              type="text"
+              className="text-input"
+              style={{ width: '100%', height: 29, fontSize: 12, paddingLeft: 26 }}
+              placeholder="İl veya plaka ara…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
+          <div style={{ maxHeight: 240, overflowY: 'auto' }}>
+            {filtered.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="popover-item"
+                style={{ fontWeight: c.id === cityId ? 700 : 400, color: c.id === cityId ? 'var(--accent-crimson)' : 'var(--ink)' }}
+                onClick={() => {
+                  onCityChange(c.id);
+                  setOpen(false);
+                  setQ('');
+                }}
+              >
+                <span>{c.name}</span>
+                <span className="tabular" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{c.plate}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

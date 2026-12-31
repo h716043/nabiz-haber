@@ -28,7 +28,22 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
 
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+
         </activity>
+
+        <service
+            android:name=".NabizTileService"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/tile_flash"
+            android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".NabizWidgetProvider"

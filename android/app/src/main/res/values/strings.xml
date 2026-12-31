@@ -5,4 +5,9 @@
     <string name="package_name">com.yildizhanpos.nabiz</string>
     <string name="custom_url_scheme">com.yildizhanpos.nabiz</string>
     <string name="widget_description">Canlı son dakika başlığı, dolar, gram altın ve deprem göstergesi</string>
+    <string name="sc_flash">Son Dakika</string>
+    <string name="sc_quakes">Depremler</string>
+    <string name="sc_saved">Kayıtlı</string>
+    <string name="sc_portfolio">Portföy</string>
+    <string name="tile_flash">NABIZ Flaş</string>
 </resources>

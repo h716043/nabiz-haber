@@ -4,6 +4,7 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  Columns2,
   Download,
   EyeOff,
   Filter,
@@ -267,6 +268,15 @@ export function NavAndFilters({
               >
                 <List size={13} />
                 <span className="hide-xs">Akış</span>
+              </button>
+              <button
+                type="button"
+                className={`seg-btn hide-md ${viewMode === 'split' ? 'active' : ''}`}
+                onClick={() => onViewModeChange('split')}
+                title="Bölünmüş Ekran Okuma Modu (Sol liste + Sağ okuyucu)"
+              >
+                <Columns2 size={13} />
+                <span>Split</span>
               </button>
             </div>
           </div>

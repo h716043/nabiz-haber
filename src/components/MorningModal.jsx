@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Clock, ExternalLink, FileText, Loader2, Sunrise, X } from 'lucide-react';
+import { Calendar, Clock, ExternalLink, FileText, Loader2, MapPin, Sunrise, X } from 'lucide-react';
 import { apiUrl } from '../utils/api.js';
+import { getCityUtilityLinks } from '../../shared/cities.js';
 
 function daysUntil(dateStr) {
   if (!dateStr) return null;
@@ -42,6 +43,7 @@ export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = '�
   if (!open) return null;
 
   const pt = data?.prayerTimes;
+  const cityLinks = getCityUtilityLinks(cityId);
 
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
@@ -142,6 +144,32 @@ export function MorningModal({ open, onClose, cityId = 'istanbul', cityName = '�
                   </div>
                 </div>
               )}
+
+              <div style={{ marginBottom: 20 }}>
+                <h3 className="related-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <MapPin size={13} /> {cityLinks.city} Hızlı Şehir Araçları
+                </h3>
+                <div className="chip-list" style={{ marginTop: 4 }}>
+                  {[
+                    ['Nöbetçi Eczane', cityLinks.pharmacyUrl],
+                    ['Trafik', cityLinks.trafficUrl],
+                    ['MGM Tahmin', cityLinks.mgmUrl],
+                    ['Elektrik Kesintisi', cityLinks.outageUrl],
+                    ['Yerel Haberler', cityLinks.localNewsSearchUrl],
+                  ].map(([label, href]) => (
+                    <a
+                      key={label}
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="kw-preset"
+                      style={{ textDecoration: 'none', borderStyle: 'solid' }}
+                    >
+                      {label} <ExternalLink size={10} />
+                    </a>
+                  ))}
+                </div>
+              </div>
 
               {data?.upcomingHolidays?.length > 0 && (
                 <div style={{ marginBottom: 20 }}>

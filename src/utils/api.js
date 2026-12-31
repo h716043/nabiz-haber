@@ -13,3 +13,27 @@ export function apiUrl(path) {
   if (!path.startsWith('/')) return path;
   return isNativeApp() ? `${PROD_API_ORIGIN}${path}` : path;
 }
+
+export function openExternal(url) {
+  const clean = String(url || '').trim();
+  if (!/^https?:\/\//i.test(clean)) return;
+  if (typeof window !== 'undefined' && window.NabizNative?.openExternal) {
+    try {
+      window.NabizNative.openExternal(clean);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  window.open(clean, '_blank', 'noopener,noreferrer');
+}
+
+export function syncNativeBackState(canGoBack) {
+  if (typeof window !== 'undefined' && window.NabizNative?.setCanGoBack) {
+    try {
+      window.NabizNative.setCanGoBack(Boolean(canGoBack));
+    } catch {
+      // ignore
+    }
+  }
+}

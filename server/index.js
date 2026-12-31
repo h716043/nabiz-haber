@@ -16,6 +16,7 @@ import { fetchMorningInfo } from '../shared/morning.js';
 import { analyzeNoise } from '../shared/noiseFilter.js';
 import { extractLiveAlerts } from '../shared/alerts.js';
 import { fetchResmiGazete } from '../shared/official.js';
+import { fetchFactChecks } from '../shared/factCheck.js';
 import { extractTrendingTopics, processRawItems } from '../shared/newsCore.js';
 import { APK_URL, APP_VERSION, APP_VERSION_CODE, RELEASE_URL } from '../shared/version.js';
 
@@ -216,6 +217,52 @@ app.get('/api/official', async (req, res) => {
     officialTs = Date.now();
   }
   res.json(data);
+});
+
+let factCache = null;
+let factTs = 0;
+app.get('/api/factcheck', async (req, res) => {
+  if (factCache && Date.now() - factTs < 1800_000) return res.json(factCache);
+  const data = await fetchFactChecks();
+  if (data.items.length > 0) {
+    factCache = data;
+    factTs = Date.now();
+  }
+  res.json(data);
+});
+
+app.post('/api/ai-declickbait', (req, res) => {
+  const title = String(req.body?.title || '').slice(0, 200);
+  const text = String(req.body?.text || '').slice(0, 600);
+  res.json({
+    plainHeadline: text.split(/(?<=[.!?])\s+/)[0]?.slice(0, 180) || title,
+    provider: 'Yerel Özet',
+  });
+});
+
+app.post('/api/webhook-test', async (req, res) => {
+  const discordUrl = String(req.body?.discordUrl || '').trim();
+  const tgToken = String(req.body?.telegramToken || '').trim();
+  const tgChatId = String(req.body?.telegramChatId || '').trim();
+  let sent = 0;
+  if (/^https:\/\/(?:ptb\.|canary\.)?discord\.com\/api\/webhooks\/\d{5,30}\/[A-Za-z0-9_-]{20,150}$/.test(discordUrl)) {
+    const r = await fetch(discordUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: '**NABIZ Test Bildirimi**\nDiscord bağlantısı aktif.' }),
+    }).catch(() => null);
+    if (r?.ok) sent += 1;
+  }
+  if (/^\d{5,15}:[A-Za-z0-9_-]{20,80}$/.test(tgToken) && /^-?\d{4,20}$/.test(tgChatId)) {
+    const r = await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: tgChatId, text: 'NABIZ Test Bildirimi\nTelegram bağlantısı aktif.' }),
+    }).catch(() => null);
+    if (r?.ok) sent += 1;
+  }
+  if (!sent) return res.status(400).json({ error: 'Geçerli webhook veya bot bilgisi girin.' });
+  res.json({ ok: true, sent });
 });
 
 app.get('/api/alerts', async (req, res) => {

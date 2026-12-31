@@ -9,6 +9,9 @@ import { analyzeNoise } from '../shared/noiseFilter.js';
 import { extractLiveAlerts } from '../shared/alerts.js';
 import { INTL_FEEDS } from '../server/feeds.js';
 import { APP_VERSION, APP_VERSION_CODE } from '../shared/version.js';
+import { TR_PROVINCES, getCityUtilityLinks } from '../shared/cities.js';
+import { findGlossaryTerms } from '../shared/glossary.js';
+import { findMatchingFactCheck } from '../shared/factCheck.js';
 
 test('decodeEntities decodes hex, decimal, and named entities including Turkish chars', () => {
   assert.equal(decodeEntities('18:26:06 &#x2B;0300'), '18:26:06 +0300');
@@ -270,6 +273,23 @@ test('extractLiveAlerts detects fuel hikes/discounts and MGM color warnings', ()
   assert.equal(res.weather.length, 1);
   assert.equal(res.weather[0].level, 'yellow');
   assert.ok(INTL_FEEDS.length >= 6);
-  assert.equal(APP_VERSION, '1.0.4');
-  assert.equal(APP_VERSION_CODE, 5);
+  assert.equal(APP_VERSION, '1.0.5');
+  assert.equal(APP_VERSION_CODE, 6);
+});
+
+test('81 Turkish provinces, glossary lookup, and fact-check matcher work properly', () => {
+  assert.equal(TR_PROVINCES.length, 81);
+  assert.ok(TR_PROVINCES.some((c) => c.id === 'istanbul' && c.plate === '34'));
+  assert.ok(getCityUtilityLinks('ankara').pharmacyUrl.includes('ankara'));
+
+  const terms = findGlossaryTerms('TCMB ve PPK bugün faiz kararını açıkladı, TÜİK verileri bekleniyor.');
+  assert.ok(terms.some((t) => t.term === 'TCMB'));
+  assert.ok(terms.some((t) => t.term === 'PPK'));
+  assert.ok(terms.some((t) => t.term === 'TÜİK'));
+
+  const match = findMatchingFactCheck(
+    { title: 'Sosyal medyada asgari ücret zammı iddiası gündem oldu' },
+    [{ id: 'fc1', title: 'Asgari ücret zammı iddiası doğru mu?', source: 'Teyit.org', link: 'https://teyit.org/1' }]
+  );
+  assert.equal(match?.source, 'Teyit.org');
 });

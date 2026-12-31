@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="flash"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_flash">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.yildizhanpos.nabiz"
+            android:targetClass="com.yildizhanpos.nabiz.MainActivity">
+            <extra android:name="nabiz_action" android:value="flash" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="quakes"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_quakes">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.yildizhanpos.nabiz"
+            android:targetClass="com.yildizhanpos.nabiz.MainActivity">
+            <extra android:name="nabiz_action" android:value="quakes" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="saved"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_saved">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.yildizhanpos.nabiz"
+            android:targetClass="com.yildizhanpos.nabiz.MainActivity">
+            <extra android:name="nabiz_action" android:value="saved" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="portfolio"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_portfolio">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.yildizhanpos.nabiz"
+            android:targetClass="com.yildizhanpos.nabiz.MainActivity">
+            <extra android:name="nabiz_action" android:value="portfolio" />
+        </intent>
+    </shortcut>
+</shortcuts>

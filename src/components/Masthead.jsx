@@ -5,13 +5,16 @@ import {
   Bell,
   Bookmark,
   ChevronDown,
+  Clock,
   Contrast,
   Download,
   Flame,
   Grid2x2,
   Headphones,
+  Layers,
   Monitor,
   Moon,
+  Newspaper,
   RefreshCw,
   Search,
   Settings2,
@@ -21,6 +24,7 @@ import {
   Tv,
   Volume2,
   VolumeX,
+  Wallet,
   X,
 } from 'lucide-react';
 import { WeatherBadge } from './WeatherBadge.jsx';
@@ -66,6 +70,10 @@ export function Masthead({
   onOpenAnalytics,
   onOpenMorning,
   onOpenLegal,
+  onOpenDossiers,
+  onOpenPortfolio,
+  onOpenPrintEdition,
+  onOpenHistory,
 }) {
   const [now, setNow] = useState(() => new Date());
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -241,9 +249,13 @@ export function Masthead({
               {toolsOpen && (
                 <div className="popover-menu" style={{ left: 'auto', right: 0, width: 248, padding: 6 }}>
                   {[
+                    { icon: Layers, label: 'Olay Dosyaları & Teyit', desc: 'Çok kaynaklı dosyalar ve doğrulama', fn: onOpenDossiers },
+                    { icon: Wallet, label: 'Kişisel Portföy', desc: 'Canlı birikim ve 90G karşılaştırma', fn: onOpenPortfolio },
+                    { icon: Newspaper, label: 'Bugünün Baskısı (PDF)', desc: 'A4 yazdırılabilir gazete özeti', fn: onOpenPrintEdition },
+                    { icon: Clock, label: 'Okuma Geçmişi & Notlar', desc: '30 günlük çevrimdışı arama', fn: onOpenHistory },
                     { icon: Monitor, label: 'Haber Duvarı', desc: 'Tam ekran canlı ekran modu', fn: onOpenWall },
-                    { icon: BarChart3, label: 'Medya Analizi', desc: 'Kategori, hız ve gürültü raporu', fn: onOpenAnalytics },
-                    { icon: Sunrise, label: 'Sabah & Ekonomi', desc: 'Namaz vakitleri, tatil, takvim', fn: onOpenMorning },
+                    { icon: BarChart3, label: 'Medya Analizi & Diyet', desc: 'Kategori, trend ve çeşitlilik', fn: onOpenAnalytics },
+                    { icon: Sunrise, label: 'Sabah & Resmi Gazete', desc: 'Namaz, tatil, şehir araçları', fn: onOpenMorning },
                     { icon: Tv, label: 'Canlı Yayınlar', desc: 'Resmi TV haber kanalları', fn: onOpenLiveTv },
                     { icon: ShieldCheck, label: 'Künye & Gizlilik', desc: 'Kaynak politikası ve iletişim', fn: onOpenLegal },
                   ].map((item) => {

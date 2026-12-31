@@ -20,13 +20,18 @@ import { NewsWallModal } from './components/NewsWallModal.jsx';
 import { AnalyticsModal } from './components/AnalyticsModal.jsx';
 import { MorningModal } from './components/MorningModal.jsx';
 import { LegalModal } from './components/LegalModal.jsx';
+import { PortfolioModal } from './components/PortfolioModal.jsx';
+import { DossiersModal } from './components/DossiersModal.jsx';
+import { PrintEditionModal } from './components/PrintEditionModal.jsx';
+import { HistoryModal } from './components/HistoryModal.jsx';
 import { SuperLigCard } from './components/SuperLigCard.jsx';
 import { TR_CITIES } from './components/WeatherBadge.jsx';
 import { useSpeechRadio } from './hooks/useSpeechRadio.js';
 import { useLocalStorage } from './hooks/useLocalStorage.js';
 import { extractTrendingTopics, processRawItems } from '../shared/newsCore.js';
 import { analyzeNoise } from '../shared/noiseFilter.js';
-import { apiUrl, isNativeApp } from './utils/api.js';
+import { findMatchingFactCheck } from '../shared/factCheck.js';
+import { apiUrl, isNativeApp, openExternal, syncNativeBackState } from './utils/api.js';
 import { APK_URL, APP_VERSION, APP_VERSION_CODE } from '../shared/version.js';
 import {
   findMatchingKeywords,
@@ -60,13 +65,20 @@ export default function App() {
     flash: false,
     morningBrief: false,
     priceAlerts: [],
+    webhook: { discordUrl: '', telegramToken: '', telegramChatId: '' },
     quietStart: '23:00',
     quietEnd: '07:30',
   });
+  const [holdings, setHoldings] = useLocalStorage('nabiz_holdings', []);
+  const [readHistory, setReadHistory] = useLocalStorage('nabiz_read_history', []);
+  const [articleNotes, setArticleNotes] = useLocalStorage('nabiz_notes', {});
+  const [articleHighlights, setArticleHighlights] = useLocalStorage('nabiz_highlights', {});
   const [savedFolder, setSavedFolder] = useState('tumu');
   const [sportsLeague, setSportsLeague] = useState('superlig');
   const [intlItems, setIntlItems] = useState([]);
   const [intlLoading, setIntlLoading] = useState(false);
+  const [factChecks, setFactChecks] = useState([]);
+  const [factLoading, setFactLoading] = useState(false);
   const [pullDist, setPullDist] = useState(0);
 
   // Navigation & filters
@@ -111,6 +123,10 @@ export default function App() {
   const [analyticsModalOpen, setAnalyticsModalOpen] = useState(false);
   const [morningModalOpen, setMorningModalOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [portfolioModalOpen, setPortfolioModalOpen] = useState(false);
+  const [dossiersModalOpen, setDossiersModalOpen] = useState(false);
+  const [editionModalOpen, setEditionModalOpen] = useState(false);
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [apkUpdate, setApkUpdate] = useState(null);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
@@ -256,6 +272,22 @@ export default function App() {
       setIntlLoading(false);
     }
   }, []);
+
+  const ensureFactChecks = useCallback(async () => {
+    if (factChecks.length > 0 || factLoading) return;
+    setFactLoading(true);
+    try {
+      const res = await fetch(apiUrl('/api/factcheck'));
+      if (res.ok) {
+        const d = await res.json();
+        setFactChecks(d.items || []);
+      }
+    } catch {
+      // silent
+    } finally {
+      setFactLoading(false);
+    }
+  }, [factChecks.length, factLoading]);
 
   const fetchCustom = useCallback(async (feedsToLoad) => {
     if (!feedsToLoad || feedsToLoad.length === 0) {
@@ -821,9 +853,45 @@ export default function App() {
           [article.category]: Math.min(50, (prev[article.category] || 0) + 1),
         }));
       }
+      setReadHistory((prev) => {
+        const cutoff = Date.now() - 30 * 86400_000;
+        const entry = {
+          id: article.id,
+          title: article.title,
+          summary: (article.summary || '').slice(0, 260),
+          link: article.link,
+          source: article.source,
+          short: article.short,
+          sourceColor: article.sourceColor,
+          category: article.category || 'gundem',
+          publishedAt: article.publishedAt || Date.now(),
+          readAt: Date.now(),
+        };
+        const rest = prev.filter((x) => x.id !== article.id && (x.readAt || 0) >= cutoff);
+        return [entry, ...rest].slice(0, 300);
+      });
     },
-    [markRead, setCategoryStats]
+    [markRead, setCategoryStats, setReadHistory]
   );
+
+  const handleSaveNote = useCallback((id, text) => {
+    setArticleNotes((prev) => {
+      const next = { ...prev };
+      if (text) next[id] = text;
+      else delete next[id];
+      return next;
+    });
+  }, [setArticleNotes]);
+
+  const handleToggleHighlight = useCallback((id, paragraph) => {
+    setArticleHighlights((prev) => {
+      const list = prev[id] || [];
+      const exists = list.includes(paragraph);
+      const nextList = exists ? list.filter((p) => p !== paragraph) : [...list, paragraph].slice(-12);
+      return { ...prev, [id]: nextList };
+    });
+    showToast('Vurgu güncellendi.');
+  }, [setArticleHighlights, showToast]);
 
   const handleSaveOffline = useCallback(
     (article, fullData) => {
@@ -894,6 +962,117 @@ export default function App() {
   const readerIndex = readerArticle
     ? filteredArticles.findIndex((a) => a.id === readerArticle.id)
     : -1;
+
+  // Global external link interceptor on native APK so external pages open in Chrome Custom Tabs
+  // and NEVER hijack NABIZ's own WebView (hardware Back always returns right back to NABIZ).
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    const onClick = (e) => {
+      const anchor = e.target?.closest?.('a[href]');
+      if (!anchor) return;
+      const href = anchor.getAttribute('href') || '';
+      if (!/^https?:\/\//i.test(href)) return;
+      try {
+        const parsed = new URL(href);
+        if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') return;
+      } catch {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      openExternal(href);
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, []);
+
+  // History stack + Android hardware/gesture Back button integration
+  const closeTopOverlay = useCallback(() => {
+    if (readerArticle && viewMode !== 'split') { setReaderArticle(null); return true; }
+    if (historyModalOpen) { setHistoryModalOpen(false); return true; }
+    if (editionModalOpen) { setEditionModalOpen(false); return true; }
+    if (dossiersModalOpen) { setDossiersModalOpen(false); return true; }
+    if (portfolioModalOpen) { setPortfolioModalOpen(false); return true; }
+    if (wallModalOpen) { setWallModalOpen(false); return true; }
+    if (analyticsModalOpen) { setAnalyticsModalOpen(false); return true; }
+    if (morningModalOpen) { setMorningModalOpen(false); return true; }
+    if (legalModalOpen) { setLegalModalOpen(false); return true; }
+    if (liveTvModalOpen) { setLiveTvModalOpen(false); return true; }
+    if (briefModalOpen) { setBriefModalOpen(false); return true; }
+    if (quakeModalOpen) { setQuakeModalOpen(false); return true; }
+    if (marketsModalId) { setMarketsModalId(null); return true; }
+    if (sourcesModalOpen) { setSourcesModalOpen(false); return true; }
+    if (keywordsModalOpen) { setKeywordsModalOpen(false); return true; }
+    if (activeCategory !== 'tumu') { setActiveCategory('tumu'); return true; }
+    return false;
+  }, [
+    readerArticle, viewMode, historyModalOpen, editionModalOpen, dossiersModalOpen,
+    portfolioModalOpen, wallModalOpen, analyticsModalOpen, morningModalOpen,
+    legalModalOpen, liveTvModalOpen, briefModalOpen, quakeModalOpen,
+    marketsModalId, sourcesModalOpen, keywordsModalOpen, activeCategory,
+  ]);
+
+  const anyModalOpen = Boolean(
+    (readerArticle && viewMode !== 'split') ||
+    historyModalOpen || editionModalOpen || dossiersModalOpen || portfolioModalOpen ||
+    wallModalOpen || analyticsModalOpen || morningModalOpen || legalModalOpen ||
+    liveTvModalOpen || briefModalOpen || quakeModalOpen || marketsModalId ||
+    sourcesModalOpen || keywordsModalOpen
+  );
+
+  useEffect(() => {
+    syncNativeBackState(anyModalOpen || activeCategory !== 'tumu');
+  }, [anyModalOpen, activeCategory]);
+
+  const prevModalOpenRef = useRef(false);
+  useEffect(() => {
+    if (anyModalOpen && !prevModalOpenRef.current) {
+      window.history.pushState({ nabizOverlay: true }, '');
+    }
+    prevModalOpenRef.current = anyModalOpen;
+  }, [anyModalOpen]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      closeTopOverlay();
+    };
+    const onNativeBack = () => {
+      closeTopOverlay();
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('nabiz-back-button', onNativeBack);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('nabiz-back-button', onNativeBack);
+    };
+  }, [closeTopOverlay]);
+
+  // Android App Shortcuts & Quick Settings Tile actions
+  useEffect(() => {
+    const runAction = (action) => {
+      if (action === 'flash') setActiveCategory('sondakika');
+      else if (action === 'quakes') setQuakeModalOpen(true);
+      else if (action === 'saved') setActiveCategory('kaydedilenler');
+      else if (action === 'portfolio') setPortfolioModalOpen(true);
+    };
+    const onActionEvt = (e) => {
+      if (e?.detail) runAction(e.detail);
+    };
+    window.addEventListener('nabiz-action', onActionEvt);
+    if (window.__NABIZ_ACTION__) {
+      const a = window.__NABIZ_ACTION__;
+      window.__NABIZ_ACTION__ = '';
+      runAction(a);
+    }
+    const params = new URLSearchParams(window.location.search);
+    const aq = params.get('action');
+    if (aq) {
+      runAction(aq);
+      params.delete('action');
+      window.history.replaceState({}, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}`);
+    }
+    return () => window.removeEventListener('nabiz-action', onActionEvt);
+  }, []);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1301,6 +1480,10 @@ export default function App() {
         onOpenAnalytics={() => setAnalyticsModalOpen(true)}
         onOpenMorning={() => setMorningModalOpen(true)}
         onOpenLegal={() => setLegalModalOpen(true)}
+        onOpenDossiers={() => { setDossiersModalOpen(true); ensureFactChecks(); }}
+        onOpenPortfolio={() => setPortfolioModalOpen(true)}
+        onOpenPrintEdition={() => setEditionModalOpen(true)}
+        onOpenHistory={() => setHistoryModalOpen(true)}
       />
 
       {apkUpdate && (
@@ -1393,6 +1576,10 @@ export default function App() {
         onOpenAnalytics={() => setAnalyticsModalOpen(true)}
         onOpenMorning={() => setMorningModalOpen(true)}
         onOpenLegal={() => setLegalModalOpen(true)}
+        onOpenDossiers={() => { setDossiersModalOpen(true); ensureFactChecks(); }}
+        onOpenPortfolio={() => setPortfolioModalOpen(true)}
+        onOpenPrintEdition={() => setEditionModalOpen(true)}
+        onOpenHistory={() => setHistoryModalOpen(true)}
       />
 
       {pendingNewCount > 0 && (
@@ -1607,6 +1794,52 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
+          ) : viewMode === 'split' ? (
+            <div className="split-layout">
+              <div className="split-list">
+                {visibleArticles.map((item) => (
+                  <CompactWireRow
+                    key={item.id}
+                    article={item}
+                    query={debouncedQuery}
+                    isSaved={savedIds.has(item.id)}
+                    isRead={readIds.has(item.id)}
+                    keywords={keywords}
+                    onOpen={openArticle}
+                    onToggleSave={toggleSave}
+                  />
+                ))}
+              </div>
+              <div className="split-reader">
+                <ReaderDrawer
+                  isInline
+                  article={readerArticle || visibleArticles[0]}
+                  isSaved={savedIds.has((readerArticle || visibleArticles[0]).id)}
+                  bookmarkTag={bookmarkTags[(readerArticle || visibleArticles[0]).id] || 'okunacak'}
+                  onSetBookmarkTag={(id, tag) => {
+                    setBookmarkTags((prev) => ({ ...prev, [id]: tag }));
+                    showToast('Kayıt klasörü güncellendi.');
+                  }}
+                  offlineEntry={offlineArticles[(readerArticle || visibleArticles[0]).id] || null}
+                  readerFont={readerFont}
+                  onToggleReaderFont={() => setReaderFont((f) => (f === 'serif' ? 'sans' : 'serif'))}
+                  onSaveOffline={handleSaveOffline}
+                  onListenArticle={handleListenArticle}
+                  hasPrev={readerIndex > 0}
+                  hasNext={readerIndex >= 0 && readerIndex < filteredArticles.length - 1}
+                  onPrev={() => readerIndex > 0 && openArticle(filteredArticles[readerIndex - 1])}
+                  onNext={() => readerIndex >= 0 && readerIndex < filteredArticles.length - 1 && openArticle(filteredArticles[readerIndex + 1])}
+                  onClose={() => setViewMode('manset')}
+                  onToggleSave={toggleSave}
+                  onToast={showToast}
+                  note={articleNotes[(readerArticle || visibleArticles[0]).id] || ''}
+                  onSaveNote={handleSaveNote}
+                  highlights={articleHighlights[(readerArticle || visibleArticles[0]).id] || []}
+                  onToggleHighlight={handleToggleHighlight}
+                  factCheck={findMatchingFactCheck(readerArticle || visibleArticles[0], factChecks)}
+                />
+              </div>
+            </div>
           ) : viewMode === 'list' ? (
             <div className="compact-list">
               {visibleArticles.map((item) => (
@@ -1702,6 +1935,7 @@ export default function App() {
         </div>
       </footer>
 
+      {viewMode !== 'split' && (
       <ReaderDrawer
         article={readerArticle}
         isSaved={readerArticle ? savedIds.has(readerArticle.id) : false}
@@ -1726,7 +1960,13 @@ export default function App() {
         onClose={() => setReaderArticle(null)}
         onToggleSave={toggleSave}
         onToast={showToast}
+        note={readerArticle ? articleNotes[readerArticle.id] || '' : ''}
+        onSaveNote={handleSaveNote}
+        highlights={readerArticle ? articleHighlights[readerArticle.id] || [] : []}
+        onToggleHighlight={handleToggleHighlight}
+        factCheck={readerArticle ? findMatchingFactCheck(readerArticle, factChecks) : null}
       />
+      )}
 
       <SourcesModal
         open={sourcesModalOpen}
@@ -1855,6 +2095,47 @@ export default function App() {
         open={analyticsModalOpen}
         onClose={() => setAnalyticsModalOpen(false)}
         articles={[...overviewItems, ...customItems].filter((a) => !disabledSet.has(a.source))}
+        readHistory={readHistory}
+      />
+
+      <PortfolioModal
+        open={portfolioModalOpen}
+        onClose={() => setPortfolioModalOpen(false)}
+        markets={markets}
+        holdings={holdings}
+        onSaveHoldings={(next) => {
+          setHoldings(next);
+          showToast('Portföy güncellendi.');
+        }}
+      />
+
+      <DossiersModal
+        open={dossiersModalOpen}
+        onClose={() => setDossiersModalOpen(false)}
+        articles={mergedOverview}
+        factChecks={factChecks}
+        factLoading={factLoading}
+        onEnsureFactChecks={ensureFactChecks}
+        onOpenArticle={openArticle}
+      />
+
+      <PrintEditionModal
+        open={editionModalOpen}
+        onClose={() => setEditionModalOpen(false)}
+        articles={mergedOverview}
+      />
+
+      <HistoryModal
+        open={historyModalOpen}
+        onClose={() => setHistoryModalOpen(false)}
+        history={readHistory}
+        notes={articleNotes}
+        highlights={articleHighlights}
+        onClearHistory={() => {
+          setReadHistory([]);
+          showToast('Okuma geçmişi temizlendi.');
+        }}
+        onOpenArticle={openArticle}
       />
 
       <MorningModal

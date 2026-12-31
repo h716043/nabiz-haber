@@ -14,10 +14,35 @@ const GROUP_LABELS = {
   ozel: 'Özel RSS',
 };
 
-export function AnalyticsModal({ open, onClose, articles = [] }) {
+export function AnalyticsModal({ open, onClose, articles = [], readHistory = [] }) {
   const [tab, setTab] = useState('general');
   const [archive, setArchive] = useState(null);
   const [loadingArch, setLoadingArch] = useState(false);
+
+  const diet = useMemo(() => {
+    const catMap = new Map();
+    const srcMap = new Map();
+    const weekAgo = Date.now() - 7 * 86400_000;
+    let weeklyReads = 0;
+    for (const h of readHistory) {
+      if ((h.readAt || 0) >= weekAgo) weeklyReads += 1;
+      const c = h.category || 'gundem';
+      catMap.set(c, (catMap.get(c) || 0) + 1);
+      srcMap.set(h.source || 'Diğer', (srcMap.get(h.source || 'Diğer') || 0) + 1);
+    }
+    const cats = Array.from(catMap.entries()).sort((a, b) => b[1] - a[1]);
+    const srcs = Array.from(srcMap.entries()).sort((a, b) => b[1] - a[1]);
+    const diversityScore = readHistory.length > 0 ? Math.min(100, Math.round((srcMap.size / Math.min(8, readHistory.length)) * 100)) : 0;
+    return {
+      totalReads: readHistory.length,
+      weeklyReads,
+      estMinutes: weeklyReads * 2,
+      uniqueSources: srcMap.size,
+      diversityScore,
+      cats,
+      topSrcs: srcs.slice(0, 6),
+    };
+  }, [readHistory]);
 
   useEffect(() => {
     if (!open || tab !== 'archive' || archive) return;
@@ -106,10 +131,68 @@ export function AnalyticsModal({ open, onClose, articles = [] }) {
           <button type="button" className={`cat-tab ${tab === 'archive' ? 'active' : ''}`} onClick={() => setTab('archive')}>
             <Clock size={13} /> Zaman Makinesi & Trend
           </button>
+          <button type="button" className={`cat-tab ${tab === 'diet' ? 'active' : ''}`} onClick={() => setTab('diet')}>
+            Haber Diyeti ({diet.totalReads})
+          </button>
         </div>
 
         <div className="modal-body">
-          {tab === 'archive' ? (
+          {tab === 'diet' ? (
+            diet.totalReads === 0 ? (
+              <p style={{ color: 'var(--ink-muted)', fontSize: 13.5 }}>
+                Henüz okuma verisi oluşmadı. Haber açtıkça kategori dengesi, kaynak çeşitliliği ve haftalık okuma süren tamamen cihazında hesaplanır.
+              </p>
+            ) : (
+              <div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 18 }}>
+                  <div className="brief-stat">
+                    <strong className="tabular">{diet.weeklyReads}</strong>
+                    <span>Son 7 gün okuma</span>
+                  </div>
+                  <div className="brief-stat">
+                    <strong className="tabular" style={{ color: 'var(--accent-navy)' }}>~{diet.estMinutes} dk</strong>
+                    <span>Tahmini okuma süresi</span>
+                  </div>
+                  <div className="brief-stat">
+                    <strong className="tabular" style={{ color: diet.diversityScore >= 60 ? 'var(--up)' : 'var(--accent-amber)' }}>
+                      %{diet.diversityScore}
+                    </strong>
+                    <span>Kaynak çeşitliliği ({diet.uniqueSources})</span>
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 18 }}>
+                  <div>
+                    <h3 className="related-title">Okuduğun Kategoriler</h3>
+                    {diet.cats.map(([cat, count]) => (
+                      <div key={cat} className="stat-bar-row">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                          <span>{getCategoryLabel(cat)}</span>
+                          <span className="tabular" style={{ color: 'var(--ink-muted)' }}>{count}</span>
+                        </div>
+                        <div className="stat-bar-track">
+                          <div className="stat-bar-fill" style={{ width: `${(count / (diet.cats[0]?.[1] || 1)) * 100}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div>
+                    <h3 className="related-title">En Çok Okuduğun Kaynaklar</h3>
+                    {diet.topSrcs.map(([src, count]) => (
+                      <div key={src} className="stat-bar-row">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                          <span>{src}</span>
+                          <span className="tabular" style={{ color: 'var(--ink-muted)' }}>{count}</span>
+                        </div>
+                        <div className="stat-bar-track">
+                          <div className="stat-bar-fill navy" style={{ width: `${(count / (diet.topSrcs[0]?.[1] || 1)) * 100}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )
+          ) : tab === 'archive' ? (
             loadingArch ? (
               <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, padding: 28, color: 'var(--ink-muted)' }}>
                 <Loader2 size={16} className="spin" /> Arşiv ve trend verisi yükleniyor…

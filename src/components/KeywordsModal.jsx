@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Bell, EyeOff, Plus, TrendingUp, Trash2, X } from 'lucide-react';
+import { Bell, EyeOff, Loader2, Plus, Send, TrendingUp, Trash2, X } from 'lucide-react';
+import { apiUrl } from '../utils/api.js';
 
 const PRESETS = [
   'deprem',
@@ -55,6 +56,8 @@ export function KeywordsModal({
   const [alertAsset, setAlertAsset] = useState('USD');
   const [alertOp, setAlertOp] = useState('above');
   const [alertTarget, setAlertTarget] = useState('');
+  const [whBusy, setWhBusy] = useState(false);
+  const [whMsg, setWhMsg] = useState('');
 
   if (!open) return null;
 
@@ -230,6 +233,90 @@ export function KeywordsModal({
                     Henüz fiyat hedef alarmı eklenmedi. {!pushSubscribed && 'Alarmların arka planda gelmesi için Takip sekmesinden push aboneliğini aç.'}
                   </div>
                 )}
+              </div>
+
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+                <h4 style={{ margin: '0 0 6px', fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-secondary)' }}>
+                  Telegram / Discord Otomatik Bildirim Çıkışı
+                </h4>
+                <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
+                  Deprem (M4.5+) ve fiyat alarmları tetiklendiğinde kendi Discord webhook’una veya Telegram botuna mesaj at.
+                </p>
+                <div className="form-row">
+                  <input
+                    type="url"
+                    className="text-input"
+                    style={{ fontSize: 12 }}
+                    placeholder="Discord Webhook URL (https://discord.com/api/webhooks/...)"
+                    value={pushPrefs?.webhook?.discordUrl || ''}
+                    onChange={(e) =>
+                      onSavePushPrefs?.({
+                        ...pushPrefs,
+                        webhook: { ...(pushPrefs?.webhook || {}), discordUrl: e.target.value },
+                      })
+                    }
+                  />
+                </div>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    className="text-input"
+                    style={{ fontSize: 12 }}
+                    placeholder="Telegram Bot Token"
+                    value={pushPrefs?.webhook?.telegramToken || ''}
+                    onChange={(e) =>
+                      onSavePushPrefs?.({
+                        ...pushPrefs,
+                        webhook: { ...(pushPrefs?.webhook || {}), telegramToken: e.target.value },
+                      })
+                    }
+                  />
+                  <input
+                    type="text"
+                    className="text-input"
+                    style={{ fontSize: 12, maxWidth: 140 }}
+                    placeholder="Chat ID"
+                    value={pushPrefs?.webhook?.telegramChatId || ''}
+                    onChange={(e) =>
+                      onSavePushPrefs?.({
+                        ...pushPrefs,
+                        webhook: { ...(pushPrefs?.webhook || {}), telegramChatId: e.target.value },
+                      })
+                    }
+                  />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ height: 34, fontSize: 12 }}
+                    disabled={whBusy}
+                    onClick={async () => {
+                      setWhBusy(true);
+                      setWhMsg('');
+                      try {
+                        const r = await fetch(apiUrl('/api/webhook-test'), {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify(pushPrefs?.webhook || {}),
+                        });
+                        const d = await r.json();
+                        setWhMsg(r.ok ? 'Test mesajı gönderildi!' : d.error || 'Gönderilemedi.');
+                      } catch {
+                        setWhMsg('Bağlantı hatası.');
+                      } finally {
+                        setWhBusy(false);
+                      }
+                    }}
+                  >
+                    {whBusy ? <Loader2 size={13} className="spin" /> : <Send size={13} />}
+                    Test Gönder
+                  </button>
+                  {whMsg && <span style={{ fontSize: 12, color: whMsg.includes('gönderildi') ? 'var(--up)' : 'var(--down)' }}>{whMsg}</span>}
+                </div>
+                <div style={{ marginTop: 10, fontSize: 11, color: 'var(--ink-muted)' }}>
+                  Not: Native APK içinde tarayıcısız FCM push almak için kendi Firebase projenin <code>google-services.json</code> dosyasını eklemen gerekir.
+                </div>
               </div>
             </div>
           ) : tab === 'mute' ? (

@@ -18,6 +18,7 @@ import { fetchMorningInfo } from '../shared/morning.js';
 import { analyzeNoise } from '../shared/noiseFilter.js';
 import { extractLiveAlerts } from '../shared/alerts.js';
 import { fetchResmiGazete } from '../shared/official.js';
+import { fetchFactChecks } from '../shared/factCheck.js';
 import { APK_URL, APP_VERSION, APP_VERSION_CODE, RELEASE_URL } from '../shared/version.js';
 
 const CACHE_TTL_SEC = 60;
@@ -97,6 +98,50 @@ function isWithinQuietHours(prefs = {}, nowMs = Date.now()) {
   return hhmm >= start || hhmm < end;
 }
 
+function isValidDiscordWebhook(url = '') {
+  return /^https:\/\/(?:ptb\.|canary\.)?discord\.com\/api\/webhooks\/\d{5,30}\/[A-Za-z0-9_-]{20,150}$/.test(String(url).trim());
+}
+
+function isValidTelegramTarget(token = '', chatId = '') {
+  return /^\d{5,15}:[A-Za-z0-9_-]{20,80}$/.test(String(token).trim()) && /^-?\d{4,20}$/.test(String(chatId).trim());
+}
+
+async function sendUserWebhook(webhook = {}, title = '', body = '', url = 'https://haber.yildizhanpos.com') {
+  let sent = 0;
+  if (isValidDiscordWebhook(webhook?.discordUrl)) {
+    try {
+      const r = await fetch(webhook.discordUrl.trim(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: `**${title}**\n${body}\n${url}`,
+        }),
+      });
+      if (r.ok) sent += 1;
+    } catch {
+      // ignore
+    }
+  }
+  if (isValidTelegramTarget(webhook?.telegramToken, webhook?.telegramChatId)) {
+    try {
+      const tgUrl = `https://api.telegram.org/bot${webhook.telegramToken.trim()}/sendMessage`;
+      const r = await fetch(tgUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: webhook.telegramChatId.trim(),
+          text: `${title}\n${body}\n${url}`,
+          disable_web_page_preview: false,
+        }),
+      });
+      if (r.ok) sent += 1;
+    } catch {
+      // ignore
+    }
+  }
+  return sent;
+}
+
 function sanitizePushPrefs(raw = {}) {
   const kw = Array.isArray(raw?.keywords)
     ? raw.keywords.slice(0, 20).map((k) => String(k).trim().slice(0, 40)).filter(Boolean)
@@ -112,12 +157,19 @@ function sanitizePushPrefs(raw = {}) {
           target: Number(a.target),
         }))
     : [];
+  const wh = raw?.webhook || {};
+  const webhook = {
+    discordUrl: isValidDiscordWebhook(wh.discordUrl) ? wh.discordUrl.trim() : '',
+    telegramToken: isValidTelegramTarget(wh.telegramToken, wh.telegramChatId) ? wh.telegramToken.trim() : '',
+    telegramChatId: isValidTelegramTarget(wh.telegramToken, wh.telegramChatId) ? wh.telegramChatId.trim() : '',
+  };
   return {
     quakes: raw?.quakes !== false,
     flash: Boolean(raw?.flash),
     morningBrief: Boolean(raw?.morningBrief),
     keywords: kw,
     priceAlerts,
+    webhook,
     quietStart: /^\d{2}:\d{2}$/.test(String(raw?.quietStart || '')) ? String(raw.quietStart) : '23:00',
     quietEnd: /^\d{2}:\d{2}$/.test(String(raw?.quietEnd || '')) ? String(raw.quietEnd) : '07:30',
   };
@@ -824,6 +876,48 @@ export default {
         return jsonResponse(data, { cacheSeconds: 1800 });
       }
 
+      if (pathname === '/api/factcheck' && request.method === 'GET') {
+        const key = 'factcheck-v1';
+        const cached = await readCache(key);
+        if (cached) return jsonResponse(cached, { cacheSeconds: 1800 });
+        const data = await fetchFactChecks();
+        if (data.items.length > 0) writeCache(ctx, key, data, 1800);
+        return jsonResponse(data, { cacheSeconds: 1800 });
+      }
+
+      if (pathname === '/api/ai-declickbait' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const title = String(body.title || '').slice(0, 300);
+        const text = String(body.text || '').slice(0, 3500);
+        if (!title) return jsonResponse({ error: 'Başlık eksik.' }, { status: 400 });
+        const aiOut = await runWorkersAiText(
+          env,
+          'Sen tarafsız Türkçe haber editörüsün. Tık tuzağı veya belirsiz haber başlığını çöz; gerçek sonucu/cevabı tek net, sade ve kısa cümleyle (maks 25 kelime) yaz. Metinde bilgi yoksa "Metinde net yanıt yer almıyor" de.',
+          `Başlık: ${title}\n\nMetin: ${text}`,
+          140
+        );
+        if (aiOut) {
+          return jsonResponse({ plainHeadline: aiOut.text, provider: 'Cloudflare Workers AI', model: aiOut.model });
+        }
+        return jsonResponse({
+          plainHeadline: text.split(/(?<=[.!?])\s+/)[0]?.slice(0, 180) || title,
+          provider: 'Yerel Özet',
+        });
+      }
+
+      if (pathname === '/api/webhook-test' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const sent = await sendUserWebhook(
+          body,
+          'NABIZ Test Bildirimi',
+          'Telegram / Discord bildirimin başarıyla bağlandı! Deprem, fiyat alarmı ve takip kelimesi uyarıları buraya gelecek.'
+        );
+        if (sent === 0) {
+          return jsonResponse({ error: 'Geçerli Discord webhook adresi veya Telegram bot token + chat ID bulunamadı.' }, { status: 400 });
+        }
+        return jsonResponse({ ok: true, sent });
+      }
+
       if (pathname === '/api/alerts' && request.method === 'GET') {
         const key = 'alerts-v1';
         const cached = await readCache(key);
@@ -969,7 +1063,7 @@ export default {
             apkUrl: APK_URL,
             releaseUrl: RELEASE_URL,
             notes:
-              'Android ana ekran widget, paylaşım menüsü, bildirim kanalları, fiyat/kelime push alarmları, AI haber sohbeti, Resmi Gazete, Dünya (EN), QR eşitleme ve Zaman Makinesi.',
+              'Harici haber geri dönüş düzeltmesi (Custom Tabs + donanım geri tuşu), 81 il, Teyit.org doğrulama, olay dosyaları, yerel portföy, tık tuzağı çözücü, kavram sözlüğü, A4 baskı, bölünmüş ekran, 30 günlük geçmiş, alıntı/notlar, Telegram/Discord webhook, Android kısayolları ve hızlı ayar kutusu.',
           },
           { cacheSeconds: 300 }
         );
@@ -1329,6 +1423,13 @@ export default {
                     channel: 'nabiz_quake',
                   });
                   if (r.drop) dropped = true;
+                  else if (sub.prefs?.webhook) {
+                    await sendUserWebhook(
+                      sub.prefs.webhook,
+                      `DEPREM M${bigQuake.magnitude.toFixed(1)} — ${bigQuake.location}`,
+                      `Derinlik: ${bigQuake.depth.toFixed(1)} km · Kaynak: ${bigQuake.source}`
+                    );
+                  }
                 }
               }
 
@@ -1351,7 +1452,17 @@ export default {
                     channel: 'nabiz_price',
                   });
                   if (r.drop) { dropped = true; break; }
-                  if (r.ok) { pushedMap[pKey] = 1; pushedChanged = true; }
+                  if (r.ok) {
+                    pushedMap[pKey] = 1;
+                    pushedChanged = true;
+                    if (sub.prefs?.webhook) {
+                      await sendUserWebhook(
+                        sub.prefs.webhook,
+                        `Fiyat Alarmı: ${m.symbol}`,
+                        `${m.label} ${m.price.toFixed(m.decimals ?? 2)} ${m.unit} (${rule.op === 'above' ? 'hedef üstü' : 'hedef altı'}: ${rule.target})`
+                      );
+                    }
+                  }
                 }
               }
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BookOpen,
   Bookmark,
   ChevronLeft,
   ChevronRight,
@@ -10,17 +11,21 @@ import {
   ExternalLink,
   FileText,
   Headphones,
+  Highlighter,
   Image as ImageIcon,
   Layers,
   Loader2,
   Send,
   Share2,
+  ShieldCheck,
   Sparkles,
   WifiOff,
   X,
   Zap,
 } from 'lucide-react';
-import { apiUrl } from '../utils/api.js';
+import { apiUrl, openExternal } from '../utils/api.js';
+import { findGlossaryTerms } from '../../shared/glossary.js';
+import { analyzeNoise } from '../../shared/noiseFilter.js';
 import { shareOrDownloadNewsCard } from '../utils/shareCard.js';
 import {
   formatClock,
@@ -32,6 +37,7 @@ import {
 
 export function ReaderDrawer({
   article,
+  isInline = false,
   isSaved,
   bookmarkTag = 'okunacak',
   onSetBookmarkTag,
@@ -47,6 +53,11 @@ export function ReaderDrawer({
   onClose,
   onToggleSave,
   onToast,
+  note = '',
+  onSaveNote,
+  highlights = [],
+  onToggleHighlight,
+  factCheck = null,
 }) {
   const [fontSize, setFontSize] = useState(17);
   const [loadingFull, setLoadingFull] = useState(false);
@@ -61,6 +72,9 @@ export function ReaderDrawer({
   const [aiAskBusy, setAiAskBusy] = useState(false);
   const [compareAi, setCompareAi] = useState(null);
   const [compareAiBusy, setCompareAiBusy] = useState(false);
+  const [plainHeadline, setPlainHeadline] = useState(null);
+  const [declickBusy, setDeclickBusy] = useState(false);
+  const [activeTerm, setActiveTerm] = useState(null);
   const [cardBusy, setCardBusy] = useState(false);
 
   useEffect(() => {
@@ -76,11 +90,38 @@ export function ReaderDrawer({
     setAiAskBusy(false);
     setCompareAi(null);
     setCompareAiBusy(false);
+    setPlainHeadline(null);
+    setDeclickBusy(false);
+    setActiveTerm(null);
   }, [article?.id]);
 
   if (!article) return null;
 
   const safeLink = isSafeExternalUrl(article.link) ? article.link : '';
+  const isClickbait = analyzeNoise(article).type === 'clickbait' || /\?|…|\.{3}|işte|belli oldu/i.test(article.title || '');
+  const glossaryHits = findGlossaryTerms(
+    `${article.title || ''} ${article.summary || ''} ${(fullData?.blocks || []).slice(0, 12).map((b) => b.text).join(' ')}`
+  );
+
+  async function solveClickbait() {
+    setDeclickBusy(true);
+    try {
+      const bodyText = fullData?.blocks?.length
+        ? fullData.blocks.slice(0, 12).map((b) => b.text).join(' ')
+        : article.summary || '';
+      const res = await fetch(apiUrl('/api/ai-declickbait'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: article.title, text: bodyText }),
+      });
+      const data = await res.json();
+      if (res.ok && data.plainHeadline) setPlainHeadline(data);
+    } catch {
+      onToast?.('Başlık çözülemedi.');
+    } finally {
+      setDeclickBusy(false);
+    }
+  }
 
   async function loadFullArticle(saveAfter = false) {
     if (!safeLink) return;
@@ -225,15 +266,8 @@ export function ReaderDrawer({
 
   const displayImage = fullData?.image || article.image;
 
-  return (
-    <div
-      className="drawer-backdrop"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Haber okuyucu"
-    >
-      <div className="reader-drawer" onClick={(e) => e.stopPropagation()}>
+  const drawerBody = (
+    <div className={`reader-drawer ${isInline ? 'inline' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="reader-topbar">
           <div className="reader-nav-group">
             <button
@@ -377,6 +411,72 @@ export function ReaderDrawer({
 
           <h1 className="reader-title">{article.title}</h1>
 
+          {factCheck && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '9px 12px', borderRadius: 8, background: 'var(--up-soft)', border: '1px solid var(--up)', marginBottom: 12, fontSize: 12.5, flexWrap: 'wrap' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--up)', fontWeight: 700 }}>
+                <ShieldCheck size={15} /> Doğrulama Mevcut ({factCheck.source}):
+                <span style={{ fontWeight: 500, color: 'var(--ink-strong)' }}>{factCheck.title}</span>
+              </span>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}
+                onClick={() => openExternal(factCheck.link)}
+              >
+                İncele <ExternalLink size={11} />
+              </button>
+            </div>
+          )}
+
+          {isClickbait && !plainHeadline && (
+            <div style={{ marginBottom: 12 }}>
+              <button
+                type="button"
+                className="filter-pill-btn active"
+                disabled={declickBusy}
+                onClick={solveClickbait}
+              >
+                {declickBusy ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+                Tık Tuzağını Çöz (Gerçek Yanıtı Göster)
+              </button>
+            </div>
+          )}
+
+          {plainHeadline && (
+            <div style={{ padding: '9px 12px', borderRadius: 8, background: 'var(--accent-amber-soft)', border: '1px solid var(--accent-amber-border)', marginBottom: 12, fontSize: 13.5, color: 'var(--ink-strong)' }}>
+              <strong style={{ color: 'var(--accent-amber)', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: 2 }}>
+                Gerçek Yanıt · {plainHeadline.provider}
+              </strong>
+              {plainHeadline.plainHeadline}
+            </div>
+          )}
+
+          {glossaryHits.length > 0 && (
+            <div style={{ marginBottom: 12 }}>
+              <div className="chip-list" style={{ margin: 0, alignItems: 'center' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <BookOpen size={12} /> Kavramlar:
+                </span>
+                {glossaryHits.map((g) => (
+                  <button
+                    key={g.term}
+                    type="button"
+                    className={`kw-preset ${activeTerm?.term === g.term ? 'active' : ''}`}
+                    style={{ fontSize: 11, padding: '2px 8px', borderStyle: 'solid', color: activeTerm?.term === g.term ? 'var(--accent-navy)' : 'var(--ink-secondary)' }}
+                    onClick={() => setActiveTerm((prev) => (prev?.term === g.term ? null : g))}
+                  >
+                    {g.term}
+                  </button>
+                ))}
+              </div>
+              {activeTerm && (
+                <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 6, background: 'var(--bg-elevated)', border: '1px solid var(--border)', fontSize: 12.5, color: 'var(--ink)' }}>
+                  <strong style={{ color: 'var(--accent-navy)' }}>{activeTerm.term}:</strong> {activeTerm.desc}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="reader-meta">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, color: 'var(--ink-strong)' }}>
               <span className="src-dot" style={{ background: article.sourceColor }} />
@@ -508,16 +608,15 @@ export function ReaderDrawer({
                   </button>
                 )}
                 {safeLink && (
-                  <a
-                    href={safeLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
                     className="btn-primary"
                     style={{ height: 34, padding: '0 12px', fontSize: 12.5 }}
+                    onClick={() => openExternal(safeLink)}
                   >
                     Kaynağında Oku
                     <ExternalLink size={13} />
-                  </a>
+                  </button>
                 )}
               </div>
             </div>
@@ -628,9 +727,38 @@ export function ReaderDrawer({
               if (block.type === 'h2') return <h2 key={idx}>{block.text}</h2>;
               if (block.type === 'h3') return <h3 key={idx}>{block.text}</h3>;
               if (block.type === 'blockquote') return <blockquote key={idx}>{block.text}</blockquote>;
-              return <p key={idx}>{block.text}</p>;
+              const isHl = highlights.includes(block.text);
+              return (
+                <p
+                  key={idx}
+                  className={isHl ? 'reader-hl-p' : ''}
+                  style={{ cursor: onToggleHighlight ? 'pointer' : 'inherit' }}
+                  title={onToggleHighlight ? (isHl ? 'Vurguyu kaldır' : 'Alıntıyı vurgulamak için tıkla') : undefined}
+                  onClick={() => onToggleHighlight?.(article.id, block.text)}
+                >
+                  {block.text}
+                </p>
+              );
             })}
           </div>
+
+          {onSaveNote && (
+            <div style={{ marginTop: 18, padding: 12, borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--ink-strong)' }}>
+                  <Highlighter size={13} color="var(--accent-amber)" /> Kişisel Notum ({highlights.length} vurgu)
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                className="text-input"
+                style={{ width: '100%', height: 'auto', padding: '8px 10px', fontSize: 12.5, resize: 'vertical' }}
+                placeholder="Bu haberle ilgili kişisel not ekle… (yalnızca cihazında saklanır)"
+                value={note}
+                onChange={(e) => onSaveNote(article.id, e.target.value)}
+              />
+            </div>
+          )}
 
           {article.related?.length > 0 && (() => {
             const allCoverage = [
@@ -764,6 +892,18 @@ export function ReaderDrawer({
           })()}
         </div>
       </div>
+  );
+
+  if (isInline) return drawerBody;
+  return (
+    <div
+      className="drawer-backdrop"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Haber okuyucu"
+    >
+      {drawerBody}
     </div>
   );
 }
